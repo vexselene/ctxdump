@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ctxdump"
+version = "0.1.0"
+description = "Serialize a project for LLMs with adjustable detail levels."
+requires-python = ">=3.11"
+dependencies = [
+  "tree-sitter>=0.23",
+  "tree-sitter-python>=0.23",
+  "tree-sitter-go>=0.23",
+  "tree-sitter-java>=0.23",
+]
+
+[project.scripts]
+ctxdump = "ctxdump.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
