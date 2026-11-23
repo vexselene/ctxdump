@@ -47,6 +47,25 @@ def _java_private(node, data: bytes) -> bool:
             return any(g.type == "private" for g in c.children)
     return False
 
+def _rs_private(node, data: bytes) -> bool:
+    parent = node.parent
+    if parent is not None and parent.type == "declaration_list":
+        owner = parent.parent
+        if owner is not None:
+            if owner.type == "trait_item":
+                return False  # trait members follow the trait's visibility
+            if owner.type == "impl_item" and owner.child_by_field_name("trait") is not None:
+                return False  # trait impls are public by definition
+    if node.type == "mod_item" and node.child_by_field_name("body") is None:
+        return False  # `mod foo;` declarations show crate structure
+    if node.type == "function_item":
+        name = node.child_by_field_name("name")
+        if name is not None and _text(name, data) == b"main":
+            return False
+    for c in node.children:
+        if c.type == "visibility_modifier":
+            return _text(c, data) != b"pub"  # pub(crate) etc. count as private
+    return True
 
 LANGS: list[Lang] = [
     Lang(
@@ -85,8 +104,28 @@ LANGS: list[Lang] = [
             "record_declaration",
         }),
         style="brace",
-        is_private=_java_private,
+                is_private=_java_private,
         comment_types=frozenset({"line_comment", "block_comment"}),
+    ),
+    Lang(
+        name="rust",
+        extensions=(".rs",),
+        module="tree_sitter_rust",
+        func_types=frozenset({"function_item"}),
+        item_types=frozenset({
+            "function_item",
+            "struct_item",
+            "enum_item",
+            "trait_item",
+            "type_item",
+            "const_item",
+            "static_item",
+            "mod_item",
+        }),
+        style="brace",
+        is_private=_rs_private,
+        # attributes are siblings above an item, so they are removed with it
+        comment_types=frozenset({"line_comment", "block_comment", "attribute_item"}),
     ),
 ]
 
