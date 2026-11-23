@@ -17,6 +17,8 @@ class Lang:
     is_private: Callable[[object, bytes], bool]
     comment_types: frozenset[str] = frozenset({"comment"})
     loader: str = "language"         # function name inside the grammar module
+    loader: str = "language"         # function name inside the grammar module
+    exports_only: bool = False       # top-level privacy is decided by `export`
 
 
 def _text(node, data: bytes) -> bytes:
@@ -66,6 +68,63 @@ def _rs_private(node, data: bytes) -> bool:
         if c.type == "visibility_modifier":
             return _text(c, data) != b"pub"  # pub(crate) etc. count as private
     return True
+
+_JS_FUNCS = frozenset({
+    "function_declaration",
+    "generator_function_declaration",
+    "function_expression",
+    "generator_function",
+    "arrow_function",
+    "method_definition",
+})
+
+_JS_TOP = frozenset({
+    "function_declaration",
+    "generator_function_declaration",
+    "class_declaration",
+    "abstract_class_declaration",
+    "lexical_declaration",
+    "variable_declaration",
+    "interface_declaration",
+    "type_alias_declaration",
+    "enum_declaration",
+    "function_signature",
+})
+
+_JS_ITEMS = frozenset({
+    "function_declaration",
+    "generator_function_declaration",
+    "class_declaration",
+    "lexical_declaration",
+    "variable_declaration",
+    "method_definition",
+    "field_definition",
+})
+
+_TS_ITEMS = _JS_ITEMS | frozenset({
+    "abstract_class_declaration",
+    "interface_declaration",
+    "type_alias_declaration",
+    "enum_declaration",
+    "function_signature",
+    "public_field_definition",
+})
+
+
+def _js_private(node, data: bytes) -> bool:
+    if node.type in _JS_TOP:
+        parent = node.parent
+        return parent is not None and parent.type == "program"  # not wrapped in `export`
+    # class members: `private` keyword or a #name
+    name = node.child_by_field_name("name")
+    if name is None:
+        name = node.child_by_field_name("property")
+    if name is not None and name.type == "private_property_identifier":
+        return True
+    for c in node.children:
+        if c.type == "accessibility_modifier":
+            return _text(c, data) == b"private"
+    return False
 
 LANGS: list[Lang] = [
     Lang(
@@ -126,6 +185,38 @@ LANGS: list[Lang] = [
         is_private=_rs_private,
         # attributes are siblings above an item, so they are removed with it
         comment_types=frozenset({"line_comment", "block_comment", "attribute_item"}),
+    ),
+    Lang(
+        name="javascript",
+        extensions=(".js", ".jsx", ".mjs", ".cjs"),
+        module="tree_sitter_javascript",
+        func_types=_JS_FUNCS,
+        item_types=_JS_ITEMS,
+        style="brace",
+        is_private=_js_private,
+        exports_only=True,
+    ),
+    Lang(
+        name="typescript",
+        extensions=(".ts", ".mts", ".cts"),
+        module="tree_sitter_typescript",
+        loader="language_typescript",
+        func_types=_JS_FUNCS,
+        item_types=_TS_ITEMS,
+        style="brace",
+        is_private=_js_private,
+        exports_only=True,
+    ),
+    Lang(
+        name="tsx",
+        extensions=(".tsx",),
+        module="tree_sitter_typescript",
+        loader="language_tsx",
+        func_types=_JS_FUNCS,
+        item_types=_TS_ITEMS,
+        style="brace",
+        is_private=_js_private,
+        exports_only=True,
     ),
 ]
 

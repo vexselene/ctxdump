@@ -46,14 +46,19 @@ def _comment_start(node, lang: Lang, data: bytes) -> int:
     return start
 
 
-def _strip_brace(body, level: int, max_lines: int):
+def _strip_brace(body, data: bytes, level: int, max_lines: int):
     srow, erow = body.start_point[0], body.end_point[0]
-    n = 1 if srow == erow else erow - srow - 1
+    if data[body.start_byte:body.start_byte + 1] == b"{":
+        n = 1 if srow == erow else erow - srow - 1
+    else:
+        # expression body, e.g. an arrow function returning JSX
+        n = erow - srow + 1
+        if n == 1:
+            return None
     if n <= 0 or (level == 1 and n <= max_lines):
         return None
     marker = f"{{ /* ... {_noun(n)} */ }}".encode()
     return body.start_byte, body.end_byte, marker, n
-
 
 def _strip_python(body, data: bytes, level: int, max_lines: int):
     stmts = [c for c in body.named_children if c.type != "comment"]
@@ -84,12 +89,17 @@ def _strip_python(body, data: bytes, level: int, max_lines: int):
         return body.start_byte, body.end_byte, keep + b"\n" + prefix + marker, n
     return body.start_byte, body.end_byte, marker, n
 
-
 def strip_source(data: bytes, lang: Lang, level: int, max_body_lines: int) -> StripResult:
     """Render a source file at level 1-3. Raises ParseError on syntax errors."""
     root = get_parser(lang).parse(data).root_node
     if root.has_error:
         raise ParseError("syntax errors")
+
+    # Script-style files (e.g. CommonJS) have no `export`. Keep their top-level
+    # items at level 3 instead of deleting everything.
+    keep_top_level = lang.exports_only and not any(
+        c.type == "export_statement" for c in root.children
+    )
 
     edits: list[tuple[int, int, bytes, int]] = []
     stack = [root]
@@ -97,14 +107,18 @@ def strip_source(data: bytes, lang: Lang, level: int, max_body_lines: int) -> St
         node = stack.pop()
 
         if level >= 3 and node.type in lang.item_types and lang.is_private(node, data):
-            target = node
-            parent = node.parent
-            if lang.style == "python" and parent is not None and parent.type == "decorated_definition":
-                target = parent
-            start = _comment_start(target, lang, data)
-            s, e = _expand(data, start, target.end_byte)
-            edits.append((s, e, b"", max(1, data.count(b"\n", s, e))))
-            continue
+            if not (keep_top_level and node.parent == root):
+                target = node
+                parent = node.parent
+                if lang.style == "python" and parent is not None and parent.type == "decorated_definition":
+                    target = parent
+                start = _comment_start(target, lang, data)
+                end = target.end_byte
+                if data[end:end + 1] == b";":
+                    end += 1
+                s, e = _expand(data, start, end)
+                edits.append((s, e, b"", max(1, data.count(b"\n", s, e))))
+                continue
 
         if node.type in lang.func_types:
             body = node.child_by_field_name("body")
@@ -112,7 +126,7 @@ def strip_source(data: bytes, lang: Lang, level: int, max_body_lines: int) -> St
                 if lang.style == "python":
                     edit = _strip_python(body, data, level, max_body_lines)
                 else:
-                    edit = _strip_brace(body, level, max_body_lines)
+                    edit = _strip_brace(body, data, level, max_body_lines)
                 if edit:
                     edits.append(edit)
                 continue
