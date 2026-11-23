@@ -1,0 +1,42 @@
+//! Sample module used to exercise ctxdump.
+
+use std::collections::HashMap;
+use std::fmt;
+
+/// A public configuration struct.
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub name: String,
+    retries: u32,
+}
+
+impl Config {
+    /// Create a config with defaults.
+    pub fn new(name: &str) -> Self { /* ... 5 lines */ }
+
+    fn validate(&self) -> bool { /* ... 4 lines */ }
+
+    pub fn name(&self) -> &str { /* ... 1 line */ }
+}
+
+impl fmt::Display for Config {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { /* ... 3 lines */ }
+}
+
+pub trait Store {
+    fn get(&self, key: &str) -> Option<String>;
+
+    fn get_or_default(&self, key: &str) -> String { /* ... 4 lines */ }
+}
+
+/// Internal helper, not part of the API.
+#[inline]
+fn helper(map: &HashMap<String, String>) -> usize { /* ... 5 lines */ }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_config() { /* ... 3 lines */ }
+}

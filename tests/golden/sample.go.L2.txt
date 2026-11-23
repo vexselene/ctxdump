@@ -1,0 +1,30 @@
+package store
+
+import (
+	"errors"
+	"fmt"
+)
+
+// MaxItems is the default capacity.
+const MaxItems = 100
+
+// Store holds named values.
+type Store struct {
+	items map[string]string
+	limit int
+}
+
+// NewStore creates a store with the given limit.
+func NewStore(limit int) *Store { /* ... 3 lines */ }
+
+// Get returns a value or an error.
+func (s *Store) Get(key string) (string, error) { /* ... 5 lines */ }
+
+func (s *Store) evict() { /* ... 4 lines */ }
+
+func helper(a, b int) int { /* ... 3 lines */ }
+
+func init() { /* ... 2 lines */ }
+
+// Size is a one-liner.
+func (s *Store) Size() int { /* ... 1 line */ }

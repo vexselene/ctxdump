@@ -1,0 +1,14 @@
+#include <stdio.h>
+#define EXPORT __attribute__((visibility("default")))
+
+int proto(int);
+
+EXPORT int api_call(int x) { /* ... 2 lines */ }
+
+#ifdef WIN32
+int plat(void) { /* ... 2 lines */ }
+#else
+int plat(void) { /* ... 2 lines */ }
+#endif
+
+int main(void) { /* ... 2 lines */ }

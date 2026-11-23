@@ -1,0 +1,35 @@
+import { readFileSync } from "fs";
+
+/** Options accepted by the loader. */
+export interface LoadOptions {
+  encoding?: string;
+  retries: number;
+}
+
+export type Loader = (path: string) => string;
+
+const DEFAULT_ENCODING = "utf-8";
+
+/** Reads a file with retries. */
+export function load(path: string, opts: LoadOptions): string { /* ... 9 lines */ }
+
+export const double = (n: number) => n * 2;
+
+export const summarize = (items: string[]) => { /* ... 3 lines */ };
+
+function internalHelper(x: number): number { /* ... 3 lines */ }
+
+export class Cache<T> {
+  private store = new Map<string, T>();
+  #hits = 0;
+
+  constructor(private readonly limit: number) { /* ... 1 line */ }
+
+  get(key: string): T | undefined { /* ... 2 lines */ }
+
+  private evict(): void { /* ... 4 lines */ }
+
+  #bump(): void { /* ... 1 line */ }
+
+  set(key: string, value: T): void { /* ... 4 lines */ }
+}

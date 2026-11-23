@@ -1,0 +1,19 @@
+#include <stdio.h>
+#define EXPORT __attribute__((visibility("default")))
+
+/* A counter. */
+static int counter = 0;
+int proto(int);
+
+/* Squares. */
+static inline int sq(int x) { /* ... 2 lines */ }
+
+EXPORT int api_call(int x) { /* ... 2 lines */ }
+
+#ifdef WIN32
+int plat(void) { /* ... 2 lines */ }
+#else
+int plat(void) { /* ... 2 lines */ }
+#endif
+
+int main(void) { /* ... 2 lines */ }

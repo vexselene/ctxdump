@@ -1,0 +1,30 @@
+package demo;
+
+import java.util.HashMap;
+import java.util.Map;
+
+/** A bounded cache. */
+public class Cache<T> {
+    private final Map<String, T> store = new HashMap<>();
+    private int hits;
+    public static final int LIMIT = 10;
+
+    /** Creates a cache. */
+    public Cache(int limit) { /* ... 2 lines */ }
+
+    /** Looks up a key. */
+    public T get(String key) { /* ... 3 lines */ }
+
+    public int size() { /* ... 1 line */ }
+
+    @Override
+    public String toString() { /* ... 3 lines */ }
+
+    protected void touch() { /* ... 2 lines */ }
+
+}
+
+interface Store {
+    String load();
+    default void save(String x) { /* ... 2 lines */ }
+}

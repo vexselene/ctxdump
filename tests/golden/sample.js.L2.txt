@@ -1,0 +1,7 @@
+const fs = require("fs");
+
+function readConfig(file) { /* ... 3 lines */ }
+
+const helper = (x) => x + 1;
+
+module.exports = { readConfig, helper };

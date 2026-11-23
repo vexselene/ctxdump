@@ -1,0 +1,8 @@
+import React, { useState } from "react";
+
+/** A simple counter button. */
+export function Counter({ label }: { label: string }) { /* ... 7 lines */ }
+
+export const Badge = ({ text }: { text: string }) => { /* ... 6 lines */ };
+
+export default Counter;

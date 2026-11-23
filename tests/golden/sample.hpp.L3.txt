@@ -1,0 +1,25 @@
+namespace ns {
+class Foo : public Base {
+public:
+    Foo(int a) : x_(a), y_(0) { /* ... 2 lines */ }
+    int get() const { /* ... 1 line */ }
+    static int make();
+    Foo() = default;
+private:
+protected:
+    int y_;
+};
+struct S {
+    int a;
+    void m() { /* ... 2 lines */ }
+};
+template <typename T>
+class Box {
+public:
+    T& get() { /* ... 1 line */ }
+    template <typename U> void conv(U u) { /* ... 2 lines */ }
+};
+namespace {
+}
+}
+int ns::Foo::make() { /* ... 2 lines */ }

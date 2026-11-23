@@ -1,0 +1,45 @@
+package demo
+
+import kotlin.math.max
+
+/** A bounded cache. */
+class Cache<T>(private val limit: Int) : Base() {
+    private val store = HashMap<String, T>()
+    var hits: Int = 0
+        get() = field + 1
+        private set(v) { /* ... 2 lines */ }
+
+    init { /* ... 2 lines */ }
+
+    constructor(a: Int, b: Int) : this(a) { /* ... 2 lines */ }
+
+    /** Look up a key. */
+    fun get(key: String): T? { /* ... 2 lines */ }
+
+    private fun evict() { /* ... 1 line */ }
+
+    fun twice(n: Int) = n * 2
+
+    fun big(n: Int) { /* ... 3 lines */ }
+
+    companion object {
+        fun create(): Cache<String> { /* ... 2 lines */ }
+    }
+}
+
+interface Store {
+    fun load(): String
+    fun save(x: String) { /* ... 2 lines */ }
+}
+
+object Registry {
+    val items = mutableListOf<String>()
+}
+
+private fun hidden() { /* ... 2 lines */ }
+
+fun top(x: Int): Int { /* ... 3 lines */ }
+
+private class Secret
+
+typealias Handler = (String) -> Unit

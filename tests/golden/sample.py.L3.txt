@@ -1,0 +1,28 @@
+"""Sample module used to exercise ctxdump."""
+
+import os
+from dataclasses import dataclass
+
+MAX_RETRIES = 3
+
+@dataclass
+class Config:
+    """Runtime configuration."""
+
+    name: str
+    retries: int = MAX_RETRIES
+
+    def describe(self) -> str:
+        """Return a one-line summary."""
+        ...  # 4 lines
+
+    @property
+    def label(self):
+        ...  # 1 line
+
+def load(path: str, retries: int = 3) -> str:
+    """Read a file, retrying on failure."""
+    ...  # 8 lines
+
+def tiny(x): ...  # 1 line
+

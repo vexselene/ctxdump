@@ -1,0 +1,19 @@
+import React, { useState } from "react";
+
+interface ButtonProps {
+  label: string;
+  onClick: () => void;
+}
+
+/** A simple counter button. */
+export function Counter({ label }: { label: string }) { /* ... 7 lines */ }
+
+export const Badge = ({ text }: { text: string }) => { /* ... 6 lines */ };
+
+const Hidden = () => {
+  const x = 1;
+  const y = 2;
+  return <div>{x + y}</div>;
+};
+
+export default Counter;
