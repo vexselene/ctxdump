@@ -19,6 +19,7 @@ class Lang:
     loader: str = "language"         # function name inside the grammar module
     loader: str = "language"         # function name inside the grammar module
     exports_only: bool = False       # top-level privacy is decided by `export`
+    body_child_types: frozenset[str] = frozenset()  # fallback when the grammar has no "body" field
 
 
 def _text(node, data: bytes) -> bytes:
@@ -126,6 +127,15 @@ def _js_private(node, data: bytes) -> bool:
             return _text(c, data) == b"private"
     return False
 
+def _kt_private(node, data: bytes) -> bool:
+    for c in node.children:
+        if c.type == "modifiers":
+            return any(
+                g.type == "visibility_modifier" and _text(g, data) == b"private"
+                for g in c.children
+            )
+    return False
+
 LANGS: list[Lang] = [
     Lang(
         name="python",
@@ -217,6 +227,30 @@ LANGS: list[Lang] = [
         style="brace",
         is_private=_js_private,
         exports_only=True,
+    ),
+    Lang(
+        name="kotlin",
+        extensions=(".kt", ".kts"),
+        module="tree_sitter_kotlin",
+        func_types=frozenset({
+            "function_declaration",
+            "getter",
+            "setter",
+            "anonymous_initializer",
+            "secondary_constructor",
+        }),
+        item_types=frozenset({
+            "function_declaration",
+            "class_declaration",
+            "object_declaration",
+            "property_declaration",
+            "secondary_constructor",
+            "type_alias",
+        }),
+        style="brace",
+        is_private=_kt_private,
+        comment_types=frozenset({"line_comment", "block_comment"}),
+        body_child_types=frozenset({"function_body", "block"}),
     ),
 ]
 

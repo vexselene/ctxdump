@@ -89,6 +89,15 @@ def _strip_python(body, data: bytes, level: int, max_lines: int):
         return body.start_byte, body.end_byte, keep + b"\n" + prefix + marker, n
     return body.start_byte, body.end_byte, marker, n
 
+def _find_body(node, lang: Lang):
+    found = node.child_by_field_name("body")
+    if found is not None or not lang.body_child_types:
+        return found
+    for c in node.children:
+        if c.type in lang.body_child_types:
+            return c
+    return None
+
 def strip_source(data: bytes, lang: Lang, level: int, max_body_lines: int) -> StripResult:
     """Render a source file at level 1-3. Raises ParseError on syntax errors."""
     root = get_parser(lang).parse(data).root_node
@@ -121,7 +130,7 @@ def strip_source(data: bytes, lang: Lang, level: int, max_body_lines: int) -> St
                 continue
 
         if node.type in lang.func_types:
-            body = node.child_by_field_name("body")
+            body = _find_body(node, lang)
             if body is not None:
                 if lang.style == "python":
                     edit = _strip_python(body, data, level, max_body_lines)
@@ -149,5 +158,6 @@ def strip_source(data: bytes, lang: Lang, level: int, max_body_lines: int) -> St
     text = b"".join(parts).decode("utf-8", "replace")
     if level >= 3:
         text = re.sub(r"[ \t]+\n", "\n", text)
+        text = re.sub(r"\{\n\n+", "{\n", text)
         text = re.sub(r"\n{3,}", "\n\n", text)
     return StripResult(text, omitted)
