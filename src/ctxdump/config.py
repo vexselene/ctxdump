@@ -55,7 +55,7 @@ class Rule:
     _has_slash: bool = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        p = self.pattern.replace("\\", "/").lstrip("./") if self.pattern.startswith("./") else self.pattern.replace("\\", "/")
+        p = self.pattern.replace("\\", "/").removeprefix("./")
         if p.endswith("/"):
             p += "**"
         self.pattern = p
