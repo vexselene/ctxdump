@@ -39,6 +39,7 @@ class Entry:
     note: str = ""
     kind: str = ""               # "manifest", "docs" or "other" (files without a supported language)
     lines: int = 0               # line count, used when content is withheld
+    lowered_from: str = ""       # set when the token budget lowered this file's detail
 
 
 def classify(rel: str) -> str:
@@ -58,6 +59,14 @@ def classify(rel: str) -> str:
 
 def _count_lines(data: bytes) -> int:
     return data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+
+
+def _human(n: float) -> str:
+    for unit in ("B", "KB", "MB"):
+        if n < 1024:
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} GB"
 
 
 def _fill(e: Entry, text: str) -> Entry:
@@ -84,7 +93,7 @@ def _plain_entry(e: Entry, rel: str, data: bytes, s: Settings, cfg: Config) -> E
     return _fill(e, data.decode("utf-8", "replace"))
 
 
-def _make_entry(rel: str, data: bytes, lang: Lang | None, s: Settings, cfg: Config) -> Entry:
+def make_entry(rel: str, data: bytes, lang: Lang | None, s: Settings, cfg: Config) -> Entry:
     e = Entry(rel, s.level, lang.name if lang else None)
     if s.level == 4:
         return e
@@ -118,12 +127,24 @@ def build(root: Path, cfg: Config) -> list[Entry]:
         s = cfg.resolve(rel)
         if s.skip:
             continue
+        path = root / rel
         try:
-            data = (root / rel).read_bytes()
+            size = path.stat().st_size
+            if size > cfg.max_file_bytes:
+                with open(path, "rb") as f:
+                    if b"\0" in f.read(8192):
+                        continue  # large binary: ignore silently
+                lang = lang_for(rel)
+                entries.append(
+                    Entry(rel, s.level, lang.name if lang else None,
+                          note=f"too large: {_human(size)}, not read")
+                )
+                continue
+            data = path.read_bytes()
         except OSError:
             continue
         if b"\0" in data[:8192]:
             continue  # binary
         data = data.replace(b"\r\n", b"\n")
-        entries.append(_make_entry(rel, data, lang_for(rel), s, cfg))
+        entries.append(make_entry(rel, data, lang_for(rel), s, cfg))
     return entries

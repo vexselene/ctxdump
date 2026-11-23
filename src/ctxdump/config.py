@@ -44,7 +44,7 @@ class Settings:
     max_body_lines: int = 5
     skip: bool = False
     explicit: bool = False       # a rule with an explicit level matched this path
-
+    rule_index: int = -1         # index of the matching rule, -1 if none
 
 @dataclass
 class Rule:
@@ -79,16 +79,18 @@ class Config:
     max_plain_bytes: int = 40_000       # cap for non-code files shown in full
     include_docs: bool = False          # show docs in full instead of listing them
     include_other: bool = False         # show unsupported file types in full
+    max_file_bytes: int = 1_000_000     # larger files are listed without being read
 
     def resolve(self, rel: str) -> Settings:
         d = self.defaults
-        for r in self.rules:
+        for i, r in enumerate(self.rules):
             if r.matches(rel):
                 return Settings(
                     level=r.level if r.level is not None else d.level,
                     max_body_lines=r.max_body_lines if r.max_body_lines is not None else d.max_body_lines,
                     skip=r.skip,
                     explicit=r.level is not None,
+                    rule_index=i,
                 )
         return Settings(d.level, d.max_body_lines, False)
 
@@ -106,6 +108,7 @@ def load_config(path: Path) -> Config:
     cfg.max_plain_bytes = int(d.get("max_plain_bytes", cfg.max_plain_bytes))
     cfg.include_docs = bool(d.get("include_docs", False))
     cfg.include_other = bool(d.get("include_other", False))
+    cfg.max_file_bytes = int(d.get("max_file_bytes", cfg.max_file_bytes))
     for r in raw.get("rule", []):
         if "path" not in r:
             raise ValueError("every [[rule]] needs a 'path'")

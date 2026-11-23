@@ -5,9 +5,12 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .budget import fit_budget
 from .config import Config, load_config, parse_cli_rule, parse_level
 from .core import build
 from .render import render
+from .stats import compute_stats, format_stats
+from .tokens import estimate_tokens
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -26,6 +29,12 @@ def _parser() -> argparse.ArgumentParser:
                    help="include docs (README, *.md, docs/...) in full instead of listing them")
     p.add_argument("--with-other", action="store_true",
                    help="include unsupported file types in full instead of listing them")
+    p.add_argument("--budget", type=int, metavar="TOKENS",
+                   help="lower detail, biggest files first, until the bundle fits this many tokens")
+    p.add_argument("--stats", action="store_true",
+                   help="print estimated token cost per directory at each level, then exit")
+    p.add_argument("--stats-depth", type=int, default=2, metavar="N",
+                   help="directory depth for --stats (default: 2)")
     p.add_argument("-o", "--output", help="output file, or '-' for stdout")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
@@ -52,14 +61,35 @@ def main(argv: list[str] | None = None) -> int:
             cfg.include_docs = True
         if args.with_other:
             cfg.include_other = True
+        if args.budget is not None:
+            if args.budget <= 0:
+                raise ValueError("--budget must be a positive number of tokens")
+            cfg.budget = args.budget
         cfg.rules = [parse_cli_rule(s) for s in args.rule] + cfg.rules
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
     name = root.name or "project"
+
+    if args.stats:
+        print(format_stats(compute_stats(root, cfg, max(1, args.stats_depth))))
+        return 0
+
     entries = build(root, cfg)
-    text = render(name, entries, __version__)
+    info = None
+    if cfg.budget:
+        info = fit_budget(
+            root, entries, cfg, cfg.budget,
+            lambda es: estimate_tokens(render(name, es, __version__)),
+        )
+        if not info.met:
+            print(
+                f"warning: budget of {cfg.budget} tokens not met; "
+                f"the smallest possible bundle is about {info.final_tokens}",
+                file=sys.stderr,
+            )
+    text = render(name, entries, __version__, info)
 
     if args.output == "-":
         sys.stdout.reconfigure(encoding="utf-8")

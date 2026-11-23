@@ -1,19 +1,26 @@
 from __future__ import annotations
 
 import os
+from collections import Counter
+from typing import TYPE_CHECKING
 
 from .core import Entry
 
+if TYPE_CHECKING:
+    from .budget import BudgetInfo
 
 _REASONS = {"docs": "likely docs", "other": "unsupported file type"}
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
 
 
 def _label(e: Entry) -> str:
     if e.text is None:
         if e.lines:
             reason = e.note or _REASONS.get(e.kind, "")
-            noun = "line" if e.lines == 1 else "lines"
-            return f"[{e.lines} {noun}, content omitted: {reason}]"
+            return f"[{_plural(e.lines, 'line')}, content omitted: {reason}]"
         return "[tree only]" + (f" ({e.note})" if e.note else "")
     label = f"[L{e.level} · ~{e.tokens} tok]"
     return label + (f" ({e.note})" if e.note else "")
@@ -51,7 +58,25 @@ def _fence(text: str) -> str:
     return f
 
 
-def render(name: str, entries: list[Entry], version: str) -> str:
+def _move(e: Entry) -> str:
+    to = "tree only" if e.text is None else f"L{e.level}"
+    return f"{e.lowered_from} → {to}"
+
+
+def _budget_lines(entries: list[Entry], budget: BudgetInfo) -> list[str]:
+    state = "met" if budget.met else "NOT met"
+    out = [f"- Budget: ~{budget.final_tokens:,} of {budget.target:,} tokens ({state})"]
+    lowered = [e for e in entries if e.lowered_from]
+    if lowered:
+        groups = Counter(_move(e) for e in lowered)
+        out.append("- Lowered to fit: " + ", ".join(f"{k} ({v})" for k, v in sorted(groups.items())))
+        out += [f"  - `{e.path}`: {_move(e)}" for e in lowered[:25]]
+        if len(lowered) > 25:
+            out.append(f"  - ... and {len(lowered) - 25} more")
+    return out
+
+
+def render(name: str, entries: list[Entry], version: str, budget: BudgetInfo | None = None) -> str:
     with_text = [e for e in entries if e.text is not None]
     total = sum(e.tokens for e in with_text)
 
@@ -90,10 +115,12 @@ def render(name: str, entries: list[Entry], version: str) -> str:
         for k in ("docs", "other")
     }
     out += ["## Report", "", f"- Lines omitted from stripped bodies or removed items: {omitted}"]
+    if budget is not None:
+        out += _budget_lines(entries, budget)
     if withheld["docs"]:
-        out.append(f"- {withheld['docs']} docs files listed without content (`--with-docs` to include them)")
+        out.append(f"- {_plural(withheld['docs'], 'docs file')} listed without content (`--with-docs` to include them)")
     if withheld["other"]:
-        out.append(f"- {withheld['other']} files of unsupported types listed without content (`--with-other` to include them)")
+        out.append(f"- {_plural(withheld['other'], 'file')} of unsupported types listed without content (`--with-other` to include them)")
     if notes:
         out += [f"- `{e.path}`: {e.note}" for e in notes]
     else:
