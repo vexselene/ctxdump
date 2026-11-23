@@ -14,8 +14,10 @@ class ParseError(Exception):
 class StripResult:
     text: str
     omitted_lines: int
+    had_errors: bool = False
 
-
+# Nodes that wrap a deletable item and must be deleted along with it.
+_WRAPPERS = ("decorated_definition", "template_declaration")
 def _noun(n: int) -> str:
     return f"{n} line" + ("" if n == 1 else "s")
 
@@ -101,7 +103,7 @@ def _find_body(node, lang: Lang):
 def strip_source(data: bytes, lang: Lang, level: int, max_body_lines: int) -> StripResult:
     """Render a source file at level 1-3. Raises ParseError on syntax errors."""
     root = get_parser(lang).parse(data).root_node
-    if root.has_error:
+    if root.has_error and not lang.tolerate_errors:
         raise ParseError("syntax errors")
 
     # Script-style files (e.g. CommonJS) have no `export`. Keep their top-level
@@ -115,11 +117,23 @@ def strip_source(data: bytes, lang: Lang, level: int, max_body_lines: int) -> St
     while stack:
         node = stack.pop()
 
+        # C/C++: macros cause local parse errors. Skip only the damaged nodes.
+        if lang.tolerate_errors and node.has_error:
+            if node.type in lang.func_types:
+                if (
+                    node.child_by_field_name("declarator") is None
+                    or node.child_by_field_name("declarator").has_error
+                    or node.child_by_field_name("body") is None
+                ):
+                    continue
+            elif node.type in lang.item_types:
+                continue
+
         if level >= 3 and node.type in lang.item_types and lang.is_private(node, data):
             if not (keep_top_level and node.parent == root):
                 target = node
                 parent = node.parent
-                if lang.style == "python" and parent is not None and parent.type == "decorated_definition":
+                if parent is not None and parent.type in _WRAPPERS:
                     target = parent
                 start = _comment_start(target, lang, data)
                 end = target.end_byte
@@ -160,4 +174,4 @@ def strip_source(data: bytes, lang: Lang, level: int, max_body_lines: int) -> St
         text = re.sub(r"[ \t]+\n", "\n", text)
         text = re.sub(r"\{\n\n+", "{\n", text)
         text = re.sub(r"\n{3,}", "\n\n", text)
-    return StripResult(text, omitted)
+    return StripResult(text, omitted, root.has_error)

@@ -20,7 +20,7 @@ class Lang:
     loader: str = "language"         # function name inside the grammar module
     exports_only: bool = False       # top-level privacy is decided by `export`
     body_child_types: frozenset[str] = frozenset()  # fallback when the grammar has no "body" field
-
+    tolerate_errors: bool = False    # strip what parses cleanly even if the file has errors
 
 def _text(node, data: bytes) -> bytes:
     return data[node.start_byte:node.end_byte]
@@ -135,6 +135,37 @@ def _kt_private(node, data: bytes) -> bool:
                 for g in c.children
             )
     return False
+
+def _has_static(node, data: bytes) -> bool:
+    return any(
+        c.type == "storage_class_specifier" and _text(c, data) == b"static"
+        for c in node.children
+    )
+
+
+def _c_private(node, data: bytes) -> bool:
+    return _has_static(node, data)
+
+
+def _cpp_private(node, data: bytes) -> bool:
+    p = node.parent
+    while p is not None:  # anything inside an anonymous namespace is file-local
+        if p.type == "namespace_definition" and p.child_by_field_name("name") is None:
+            return True
+        p = p.parent
+    parent = node.parent
+    member = parent if parent is not None and parent.type == "template_declaration" else node
+    container = member.parent
+    if container is not None and container.type == "field_declaration_list":
+        owner = container.parent
+        access = "private" if owner is not None and owner.type == "class_specifier" else "public"
+        for sib in container.children:
+            if sib.start_byte >= member.start_byte:
+                break
+            if sib.type == "access_specifier":
+                access = _text(sib, data).decode("utf-8", "replace").strip(": \t\n")
+        return access == "private"
+    return _has_static(node, data)
 
 LANGS: list[Lang] = [
     Lang(
@@ -251,6 +282,26 @@ LANGS: list[Lang] = [
         is_private=_kt_private,
         comment_types=frozenset({"line_comment", "block_comment"}),
         body_child_types=frozenset({"function_body", "block"}),
+    ),
+    Lang(
+        name="c",
+        extensions=(".c",),
+        module="tree_sitter_c",
+        func_types=frozenset({"function_definition"}),
+        item_types=frozenset({"function_definition", "declaration"}),
+        style="brace",
+        is_private=_c_private,
+        tolerate_errors=True,
+    ),
+    Lang(
+        name="cpp",
+        extensions=(".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx", ".ipp", ".inl", ".h"),
+        module="tree_sitter_cpp",
+        func_types=frozenset({"function_definition"}),
+        item_types=frozenset({"function_definition", "field_declaration", "declaration"}),
+        style="brace",
+        is_private=_cpp_private,
+        tolerate_errors=True,
     ),
 ]
 

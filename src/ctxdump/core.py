@@ -39,6 +39,8 @@ def _make_entry(rel: str, data: bytes, lang: Lang | None, s: Settings, cfg: Conf
         try:
             r = strip_source(data, lang, s.level, s.max_body_lines)
             e.omitted_lines = r.omitted_lines
+            if r.had_errors:
+                e.note = "parse errors, stripped where possible"
             return _fill(e, r.text)
         except ParseError:
             why = "parse errors"
