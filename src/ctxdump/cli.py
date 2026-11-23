@@ -22,6 +22,10 @@ def _parser() -> argparse.ArgumentParser:
                    help="per-path override, e.g. 'tests/**:4' or 'vendor/**:skip' (repeatable)")
     p.add_argument("--config", type=Path, help="path to a .ctxdump.toml")
     p.add_argument("--no-config", action="store_true", help="ignore .ctxdump.toml")
+    p.add_argument("--with-docs", action="store_true",
+                   help="include docs (README, *.md, docs/...) in full instead of listing them")
+    p.add_argument("--with-other", action="store_true",
+                   help="include unsupported file types in full instead of listing them")
     p.add_argument("-o", "--output", help="output file, or '-' for stdout")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
@@ -44,6 +48,10 @@ def main(argv: list[str] | None = None) -> int:
             cfg.defaults.level = parse_level(args.level)
         if args.max_body_lines is not None:
             cfg.defaults.max_body_lines = args.max_body_lines
+        if args.with_docs:
+            cfg.include_docs = True
+        if args.with_other:
+            cfg.include_other = True
         cfg.rules = [parse_cli_rule(s) for s in args.rule] + cfg.rules
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)

@@ -5,8 +5,15 @@ import os
 from .core import Entry
 
 
+_REASONS = {"docs": "likely docs", "other": "unsupported file type"}
+
+
 def _label(e: Entry) -> str:
     if e.text is None:
+        if e.lines:
+            reason = e.note or _REASONS.get(e.kind, "")
+            noun = "line" if e.lines == 1 else "lines"
+            return f"[{e.lines} {noun}, content omitted: {reason}]"
         return "[tree only]" + (f" ({e.note})" if e.note else "")
     label = f"[L{e.level} · ~{e.tokens} tok]"
     return label + (f" ({e.note})" if e.note else "")
@@ -78,7 +85,15 @@ def render(name: str, entries: list[Entry], version: str) -> str:
 
     omitted = sum(e.omitted_lines for e in entries)
     notes = [e for e in entries if e.note]
+    withheld = {
+        k: sum(1 for e in entries if e.text is None and e.lines and e.kind == k and not e.note)
+        for k in ("docs", "other")
+    }
     out += ["## Report", "", f"- Lines omitted from stripped bodies or removed items: {omitted}"]
+    if withheld["docs"]:
+        out.append(f"- {withheld['docs']} docs files listed without content (`--with-docs` to include them)")
+    if withheld["other"]:
+        out.append(f"- {withheld['other']} files of unsupported types listed without content (`--with-other` to include them)")
     if notes:
         out += [f"- `{e.path}`: {e.note}" for e in notes]
     else:
