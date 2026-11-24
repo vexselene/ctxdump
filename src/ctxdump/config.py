@@ -45,6 +45,7 @@ class Settings:
     skip: bool = False
     explicit: bool = False       # a rule with an explicit level matched this path
     rule_index: int = -1         # index of the matching rule, -1 if none
+    content: bool | None = None  # explicit include/exclude of a file's content (UI checkbox)
 
 @dataclass
 class Rule:

@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
 from .config import Config, Settings
-from .core import Entry, make_entry
-from .languages import lang_for
+from .core import Entry, EntryCache, Resolver, entry_for
 
 WRAP_TOKENS = 15  # rough cost of a file's <file> wrapper and code fences
 
@@ -27,27 +26,27 @@ def _current_level(e: Entry) -> int:
     return 3 if e.lang is None else e.level
 
 
-def _lower(root: Path, e: Entry, level: int, cfg: Config, s: Settings) -> Entry | None:
+def _lower(
+    root: Path, e: Entry, level: int, cfg: Config, s: Settings, cache: EntryCache | None
+) -> Entry | None:
     """Re-render one file at a lower detail level, or None if that saves nothing."""
-    try:
-        data = (root / e.path).read_bytes().replace(b"\r\n", b"\n")
-    except OSError:
+    new = entry_for(root, e.path, replace(s, level=level), cfg, cache)
+    if new is None:
         return None
-    new = make_entry(
-        e.path, data, lang_for(e.path),
-        Settings(level=level, max_body_lines=s.max_body_lines, explicit=s.explicit), cfg,
-    )
     if level < 4 and _cost(new) >= _cost(e):
         return None
     new.lowered_from = e.lowered_from or ("full" if e.lang is None else f"L{e.level}")
     return new
 
 
-def _passes(root: Path, entries: list[Entry], cfg: Config, target: int, total: int) -> bool:
+def _passes(
+    root: Path, entries: list[Entry], cfg: Config, target: int, total: int,
+    resolve: Resolver, cache: EntryCache | None,
+) -> bool:
     """Lower files until the running estimate fits. Returns True if anything changed."""
     changed = False
-    settings = [cfg.resolve(e.path) for e in entries]
-    # Breadth-first by detail level; files you pinned with a rule go last in each pass.
+    settings = [resolve(e.path) for e in entries]
+    # Breadth-first by detail level; files you pinned go last in each pass.
     for level in (2, 3, 4):
         for pinned in (False, True):
             order = [
@@ -60,7 +59,7 @@ def _passes(root: Path, entries: list[Entry], cfg: Config, target: int, total: i
             for i in order:
                 if total <= target:
                     return changed
-                new = _lower(root, entries[i], level, cfg, settings[i])
+                new = _lower(root, entries[i], level, cfg, settings[i], cache)
                 if new is None:
                     continue
                 total += _cost(new) - _cost(entries[i])
@@ -75,13 +74,16 @@ def fit_budget(
     cfg: Config,
     target: int,
     measure: Callable[[list[Entry]], int],
+    resolver: Resolver | None = None,
+    cache: EntryCache | None = None,
 ) -> BudgetInfo:
     """Lower detail in place until measure(entries) <= target, or nothing is left to lower."""
+    resolve = resolver or cfg.resolve
     for _ in range(5):
         total = measure(entries)
         if total <= target:
             break
-        if not _passes(root, entries, cfg, target, total):
+        if not _passes(root, entries, cfg, target, total, resolve, cache):
             break
     final = measure(entries)
     return BudgetInfo(target, final, final <= target)

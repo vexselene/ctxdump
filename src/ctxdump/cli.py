@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import __version__
 from .budget import fit_budget
+from .clipboard import copy_text
 from .config import Config, load_config, parse_cli_rule, parse_level
 from .core import build
 from .render import render
@@ -35,6 +36,8 @@ def _parser() -> argparse.ArgumentParser:
                    help="print estimated token cost per directory at each level, then exit")
     p.add_argument("--stats-depth", type=int, default=2, metavar="N",
                    help="directory depth for --stats (default: 2)")
+    p.add_argument("--clipboard", action="store_true",
+                   help="copy the bundle to the clipboard (skips the default output file)")
     p.add_argument("-o", "--output", help="output file, or '-' for stdout")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
@@ -90,6 +93,15 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
     text = render(name, entries, __version__, info)
+
+    if args.clipboard:
+        method = copy_text(text)
+        if method is None:
+            print("error: no clipboard tool found; use -o FILE instead", file=sys.stderr)
+            return 1
+        print(f"copied to the clipboard (~{estimate_tokens(text):,} tokens) via {method}", file=sys.stderr)
+        if not args.output:
+            return 0
 
     if args.output == "-":
         sys.stdout.reconfigure(encoding="utf-8")

@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import fnmatch
 import posixpath
-from dataclasses import dataclass
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Callable, Iterable
 
 from .config import Config, Settings
 from .engine import ParseError, strip_source
@@ -26,6 +29,8 @@ DOC_NAMES = (
 )
 DOC_EXTS = frozenset({".md", ".mdx", ".markdown", ".rst", ".txt", ".adoc", ".asciidoc"})
 DOC_DIRS = frozenset({"docs", "doc", "documentation"})
+
+Resolver = Callable[[str], Settings]
 
 
 @dataclass
@@ -79,9 +84,12 @@ def _plain_entry(e: Entry, rel: str, data: bytes, s: Settings, cfg: Config) -> E
     """Files without a supported language: shown in full or listed with metadata."""
     e.kind = classify(rel)
     e.lines = _count_lines(data)
+    if s.content is False:
+        return e
     wanted = (
         e.kind == "manifest"
         or s.explicit
+        or s.content is True
         or (e.kind == "docs" and cfg.include_docs)
         or (e.kind == "other" and cfg.include_other)
     )
@@ -97,6 +105,9 @@ def make_entry(rel: str, data: bytes, lang: Lang | None, s: Settings, cfg: Confi
     e = Entry(rel, s.level, lang.name if lang else None)
     if s.level == 4:
         return e
+    if s.content is False:
+        # Unchecked: code is listed bare, other files keep their metadata label.
+        return e if lang is not None else _plain_entry(e, rel, data, s, cfg)
     if s.level == 0:
         return _fill(e, data.decode("utf-8", "replace"))
     if lang is None:
@@ -121,30 +132,98 @@ def make_entry(rel: str, data: bytes, lang: Lang | None, s: Settings, cfg: Confi
     return e
 
 
-def build(root: Path, cfg: Config) -> list[Entry]:
+_MISSING = object()
+
+
+class EntryCache:
+    """Thread-safe LRU of rendered entries, keyed by file signature and settings.
+
+    Toggling one checkbox in a UI then re-renders only the file that changed.
+    """
+
+    def __init__(self, maxsize: int = 20000) -> None:
+        self.maxsize = maxsize
+        self.hits = 0
+        self.misses = 0
+        self._items: OrderedDict = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key):
+        with self._lock:
+            if key in self._items:
+                self._items.move_to_end(key)
+                self.hits += 1
+                return self._items[key]
+            self.misses += 1
+            return _MISSING
+
+    def put(self, key, value) -> None:
+        with self._lock:
+            self._items[key] = value
+            self._items.move_to_end(key)
+            while len(self._items) > self.maxsize:
+                self._items.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+
+def _render(path: Path, rel: str, size: int, s: Settings, cfg: Config) -> Entry | None:
+    lang = lang_for(rel)
+    try:
+        if size > cfg.max_file_bytes:
+            with open(path, "rb") as f:
+                if b"\0" in f.read(8192):
+                    return None  # large binary: ignore silently
+            return Entry(rel, s.level, lang.name if lang else None,
+                         note=f"too large: {_human(size)}, not read")
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if b"\0" in data[:8192]:
+        return None  # binary
+    return make_entry(rel, data.replace(b"\r\n", b"\n"), lang, s, cfg)
+
+
+def entry_for(
+    root: Path, rel: str, s: Settings, cfg: Config, cache: EntryCache | None = None
+) -> Entry | None:
+    """Render one file under the given settings. None means binary or unreadable."""
+    path = root / rel
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = (
+        rel, s.level, s.max_body_lines, s.explicit, s.content,
+        cfg.include_docs, cfg.include_other, cfg.max_plain_bytes, cfg.max_file_bytes,
+        st.st_mtime_ns, st.st_size,
+    )
+    if cache is not None:
+        hit = cache.get(key)
+        if hit is not _MISSING:
+            return None if hit is None else replace(hit)
+    entry = _render(path, rel, st.st_size, s, cfg)
+    if cache is not None:
+        cache.put(key, None if entry is None else replace(entry))
+    return entry
+
+
+def build(
+    root: Path,
+    cfg: Config,
+    resolver: Resolver | None = None,
+    cache: EntryCache | None = None,
+    files: Iterable[str] | None = None,
+) -> list[Entry]:
+    resolve = resolver or cfg.resolve
     entries: list[Entry] = []
-    for rel in discover(root):
-        s = cfg.resolve(rel)
+    for rel in (discover(root) if files is None else files):
+        s = resolve(rel)
         if s.skip:
             continue
-        path = root / rel
-        try:
-            size = path.stat().st_size
-            if size > cfg.max_file_bytes:
-                with open(path, "rb") as f:
-                    if b"\0" in f.read(8192):
-                        continue  # large binary: ignore silently
-                lang = lang_for(rel)
-                entries.append(
-                    Entry(rel, s.level, lang.name if lang else None,
-                          note=f"too large: {_human(size)}, not read")
-                )
-                continue
-            data = path.read_bytes()
-        except OSError:
-            continue
-        if b"\0" in data[:8192]:
-            continue  # binary
-        data = data.replace(b"\r\n", b"\n")
-        entries.append(make_entry(rel, data, lang_for(rel), s, cfg))
+        e = entry_for(root, rel, s, cfg, cache)
+        if e is not None:
+            entries.append(e)
     return entries
