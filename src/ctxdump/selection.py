@@ -77,11 +77,11 @@ class Selection:
                 out.hidden = o.hidden
         return out
 
-    def resolver(self, cfg: Config) -> Resolver:
-        """Settings for a path: the config's rules, overlaid with these choices."""
+    def resolver(self, cfg: Config, base: Resolver | None = None) -> Resolver:
+        """Settings for a path: the config's rules (or `base`), overlaid with these choices."""
 
         def resolve(rel: str):
-            s = cfg.resolve(rel)
+            s = base(rel) if base is not None else cfg.resolve(rel)
             o = self.resolve_path(rel)
             if o.hidden is not None:
                 s = replace(s, skip=o.hidden)

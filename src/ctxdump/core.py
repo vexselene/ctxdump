@@ -157,6 +157,11 @@ class EntryCache:
             self.misses += 1
             return _MISSING
 
+    def peek(self, key):
+        """Look up without touching the hit counters or the eviction order."""
+        with self._lock:
+            return self._items.get(key, _MISSING)
+
     def put(self, key, value) -> None:
         with self._lock:
             self._items[key] = value
@@ -186,6 +191,28 @@ def _render(path: Path, rel: str, size: int, s: Settings, cfg: Config) -> Entry 
     return make_entry(rel, data.replace(b"\r\n", b"\n"), lang, s, cfg)
 
 
+def _cache_key(rel: str, s: Settings, cfg: Config, st) -> tuple:
+    return (
+        rel, s.level, s.max_body_lines, s.explicit, s.content,
+        cfg.include_docs, cfg.include_other, cfg.max_plain_bytes, cfg.max_file_bytes,
+        st.st_mtime_ns, st.st_size,
+    )
+
+
+def cached_entry(
+    root: Path, rel: str, s: Settings, cfg: Config, cache: EntryCache
+) -> tuple[bool, Entry | None]:
+    """Look in the cache only. Returns (found, entry); never parses anything."""
+    try:
+        st = (root / rel).stat()
+    except OSError:
+        return True, None
+    hit = cache.peek(_cache_key(rel, s, cfg, st))
+    if hit is _MISSING:
+        return False, None
+    return True, None if hit is None else replace(hit)
+
+
 def entry_for(
     root: Path, rel: str, s: Settings, cfg: Config, cache: EntryCache | None = None
 ) -> Entry | None:
@@ -195,11 +222,7 @@ def entry_for(
         st = path.stat()
     except OSError:
         return None
-    key = (
-        rel, s.level, s.max_body_lines, s.explicit, s.content,
-        cfg.include_docs, cfg.include_other, cfg.max_plain_bytes, cfg.max_file_bytes,
-        st.st_mtime_ns, st.st_size,
-    )
+    key = _cache_key(rel, s, cfg, st)
     if cache is not None:
         hit = cache.get(key)
         if hit is not _MISSING:
