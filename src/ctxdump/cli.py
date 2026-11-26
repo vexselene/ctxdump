@@ -19,7 +19,7 @@ def _parser() -> argparse.ArgumentParser:
         prog="ctxdump",
         description="Serialize a project for LLMs with adjustable detail levels.",
     )
-    p.add_argument("path", nargs="?", default=".", help="project folder (default: .)")
+    p.add_argument("path", nargs="?", default=None, help="project folder (default: .)")
     p.add_argument("--level", type=int, help="default level: 0 full, 1 light, 2 signatures, 3 api-only, 4 tree")
     p.add_argument("--max-body-lines", type=int, help="level 1 keeps bodies up to this many lines")
     p.add_argument("--rule", action="append", default=[], metavar="PATTERN:LEVEL",
@@ -39,13 +39,35 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--clipboard", action="store_true",
                    help="copy the bundle to the clipboard (skips the default output file)")
     p.add_argument("-o", "--output", help="output file, or '-' for stdout")
+    g = p.add_argument_group("browser interface")
+    g.add_argument("--gui", action="store_true", help="open the browser interface instead of writing a bundle")
+    g.add_argument("--host", default="127.0.0.1",
+                   help="address to listen on (default: this computer only; anything else needs --allow-root)")
+    g.add_argument("--port", type=int, default=0, help="port to listen on (default: pick a free one)")
+    g.add_argument("--allow-root", metavar="PATH",
+                   help="only allow projects inside this folder (required with a non-local --host)")
+    g.add_argument("--no-browser", action="store_true", help="print the link instead of opening a browser")
+    g.add_argument("--idle-timeout", type=float, default=30.0, metavar="MIN",
+                   help="stop after this many idle minutes, 0 to never (default: 30)")
+    p.add_argument("--pick-folder", nargs="?", const="", default=None, help=argparse.SUPPRESS)
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    root = Path(args.path).resolve()
+    if args.pick_folder is not None:      # hidden: the browser interface's folder dialog
+        from .picker import run_dialog
+
+        return run_dialog(args.pick_folder)
+    if args.gui:
+        from .server import run_gui
+
+        return run_gui(
+            args.path, host=args.host, port=args.port, allow_root=args.allow_root,
+            open_browser=not args.no_browser, idle_timeout_min=args.idle_timeout,
+        )
+    root = Path(args.path or ".").resolve()
     if not root.is_dir():
         print(f"error: not a directory: {root}", file=sys.stderr)
         return 2

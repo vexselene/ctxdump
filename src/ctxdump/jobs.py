@@ -31,6 +31,10 @@ class Job:
         if message:
             self.message = message
 
+    @property
+    def cancelled(self) -> bool:
+        return self._cancel.is_set()
+
     def check(self) -> None:
         """Call between units of work; raises Cancelled if the job was cancelled."""
         if self._cancel.is_set():
