@@ -386,3 +386,13 @@ def test_quit_endpoint_stops_the_server(srv):
 def test_url_carries_the_code_in_the_fragment_only(srv):
     url = srv.url("abc")
     assert url == f"http://127.0.0.1:{srv.port}/#code=abc" and "?" not in url
+
+def test_packaged_scripts_never_build_html_from_strings():
+    import re
+    web = Path(srvmod.__file__).parent / "web"
+    scripts = list(web.glob("*.js"))
+    assert scripts
+    for js in scripts:
+        code = js.read_text(encoding="utf-8")
+        for pattern in (r"innerHTML", r"outerHTML", r"insertAdjacentHTML", r"document\.write", r"\beval\(", r"new Function"):
+            assert not re.search(pattern, code), f"{js.name} uses {pattern}"

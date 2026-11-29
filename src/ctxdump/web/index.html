@@ -3,15 +3,83 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>ctxdump</title>
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <main>
-    <h1>ctxdump</h1>
-    <p id="status">Connecting...</p>
-    <pre id="out"></pre>
-  </main>
-  <script src="app.js" defer></script>
+  <div id="app" class="app" data-pane="files" hidden>
+    <header class="top-bar">
+      <button id="folder-btn" class="folder-picker" type="button" title="Open a different folder">
+        <span id="folder-path" class="path"></span><span class="chev">▾</span>
+      </button>
+      <div id="recent" class="recent-chips"></div>
+      <button id="settings-btn" class="btn btn-ghost" type="button">Settings</button>
+    </header>
+
+    <nav class="tabs" aria-label="Panes">
+      <button type="button" class="tab active" data-pane="files">Files</button>
+      <button type="button" class="tab" data-pane="preview">Preview</button>
+    </nav>
+
+    <div class="main">
+      <section class="explorer" aria-label="Project files">
+        <div class="explorer-header">
+          <span>Project tree</span>
+          <span id="counts" class="count"></span>
+        </div>
+        <div id="tree" class="tree" role="tree" tabindex="0" aria-label="Project files"></div>
+      </section>
+
+      <section class="preview" aria-label="Preview">
+        <div id="preview-header" class="preview-header"></div>
+        <div id="preview-body" class="preview-content"></div>
+      </section>
+    </div>
+
+    <footer class="bottom-bar">
+      <div class="budget-meter">
+        <span class="label">budget</span>
+        <div class="bar-track"><div id="meter-fill" class="bar-fill"></div></div>
+        <span id="meter-num" class="num"></span>
+        <div class="budget-input" id="presets">
+          <button type="button" class="preset" data-budget="8000">8k</button>
+          <button type="button" class="preset" data-budget="32000">32k</button>
+          <button type="button" class="preset" data-budget="128000">128k</button>
+          <button type="button" class="preset" data-budget="200000">200k</button>
+          <span class="divider"></span>
+          <input id="budget-input" class="custom" type="text" inputmode="numeric" placeholder="custom" aria-label="Custom token budget" size="6">
+        </div>
+        <button id="fit-btn" class="fit-btn" type="button">fit to budget</button>
+        <button id="unfit-btn" class="fit-btn" type="button" hidden>clear fit</button>
+      </div>
+      <span id="status" class="status" aria-live="polite"></span>
+      <div class="actions">
+        <button id="reset-btn" class="btn btn-ghost" type="button">reset</button>
+        <button id="save-btn" class="btn btn-secondary" type="button">Save as file</button>
+        <button id="copy-btn" class="btn btn-primary" type="button">Copy to clipboard</button>
+      </div>
+    </footer>
+  </div>
+
+  <section id="welcome" class="welcome" hidden>
+    <div class="welcome-card">
+      <h1>ctxdump</h1>
+      <p>Pick a project folder and choose how much of it to hand to an LLM.</p>
+      <button id="welcome-open" class="btn btn-primary" type="button">Open a folder</button>
+      <div id="welcome-recent" class="welcome-recent"></div>
+    </div>
+  </section>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <div id="overlay" class="backdrop overlay" hidden>
+    <div class="modal">
+      <div class="modal-head"><h2 id="overlay-title"></h2></div>
+      <div class="modal-body"><p id="overlay-text"></p></div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
 </body>
 </html>
