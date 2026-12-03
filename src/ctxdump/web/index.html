@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>ctxdump</title>
+  <script src="theme.js"></script>
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -14,6 +15,7 @@
         <span id="folder-path" class="path"></span><span class="chev">▾</span>
       </button>
       <div id="recent" class="recent-chips"></div>
+      <button id="theme-btn" class="btn btn-ghost" type="button" aria-haspopup="menu" title="Colour theme"></button>
       <button id="settings-btn" class="btn btn-ghost" type="button">Settings</button>
     </header>
 
@@ -52,6 +54,7 @@
         </div>
         <button id="fit-btn" class="fit-btn" type="button">fit to budget</button>
         <button id="unfit-btn" class="fit-btn" type="button" hidden>clear fit</button>
+        <button id="split-btn" class="fit-btn" type="button" aria-pressed="false" title="Instead of trimming, cut the bundle into several files of up to the budget size">split into parts</button>
       </div>
       <span id="status" class="status" aria-live="polite"></span>
       <div class="actions">

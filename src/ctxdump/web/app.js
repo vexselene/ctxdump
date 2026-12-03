@@ -1,5 +1,5 @@
 // ctxdump browser interface. State lives on the server; this file draws it and sends choices back.
-import { get, post, signIn, waitJob, cancelJob, setAuthLostHandler, ApiError } from "./api.js";
+import { get, post, signIn, waitJob, sleep, setAuthLostHandler, ApiError } from "./api.js";
 import { h, fmtTokens, parseTokens, toast, openMenu, openPopover, closePopover, openModal } from "./util.js";
 
 const LEVELS = [[0, "Full"], [1, "Light"], [2, "Signatures"], [3, "API only"], [4, "Tree only"]];
@@ -17,7 +17,13 @@ const S = {
   state: null, caps: {}, tree: null,
   expanded: new Set([""]), selected: null, flat: [],
   preview: null, previewPath: null, previewSeq: 0, analysisId: 0, fitApplied: false, busy: false,
+  prefs: { theme: "system", save_dir: "" },
+  view: "file", output: null, outputPart: 0, outputSeq: 0, outputStale: true, outputLoading: false,
 };
+const MAX_STYLED_LINES = 4000;
+const MAX_OUTPUT_CHARS = 1500000;
+const TAG_LINE = /^<\/?file\b/;
+const HEAD_LINE = /^#{1,2} /;
 
 const baseName = (p) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 const parentOf = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
@@ -42,7 +48,7 @@ const setStatus = (text) => { $("status").textContent = text; };
 
 function setBusy(on) {
   S.busy = on;
-  for (const id of ["copy-btn", "save-btn", "fit-btn", "unfit-btn", "reset-btn"]) $(id).disabled = on;
+  for (const id of ["copy-btn", "save-btn", "fit-btn", "unfit-btn", "split-btn", "reset-btn"]) $(id).disabled = on;
 }
 
 function setPane(name) {
@@ -53,6 +59,37 @@ function setPane(name) {
 function showApp(on) {
   $("app").hidden = !on;
   $("welcome").hidden = on;
+}
+
+// --- theme -------------------------------------------------------------------------------------------
+
+const THEME_LABEL = { system: "Auto", light: "Light", dark: "Dark" };
+const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+
+function applyTheme(pref) {
+  const dark = pref === "dark" || (pref !== "light" && systemDark.matches);
+  document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  try { window.localStorage.setItem("ctxdump-theme", pref); } catch { /* storage may be blocked */ }
+  $("theme-btn").textContent = `◐ ${THEME_LABEL[pref] || "Auto"}`;
+}
+systemDark.addEventListener("change", () => { if (S.prefs.theme === "system") applyTheme("system"); });
+
+async function setTheme(pref) {
+  S.prefs.theme = pref;
+  applyTheme(pref);
+  try {
+    await post("/api/prefs", { theme: pref });
+  } catch (e) {
+    fail(e);
+  }
+}
+
+function openThemeMenu(anchor) {
+  openMenu(anchor, ["system", "light", "dark"].map((v) => ({
+    label: { system: "Follow my system", light: "Light", dark: "Dark" }[v],
+    checked: S.prefs.theme === v,
+    onSelect: () => setTheme(v),
+  })));
 }
 
 // --- top bar and welcome ------------------------------------------------------------------------
@@ -78,6 +115,8 @@ async function refresh({ analyze = true } = {}) {
   renderTree();
   renderMeter();
   renderCounts();
+  S.outputStale = true;
+  if (S.view === "output") scheduleOutput();
   if (S.previewPath) loadPreview(S.previewPath, { quiet: true });
   if (analyze && !S.tree.totals.exact) scheduleAnalyze();
 }
@@ -113,6 +152,8 @@ async function loadProject() {
   S.selected = null;
   S.preview = null;
   S.previewPath = null;
+  S.output = null;
+  S.outputStale = true;
   S.expanded = new Set([""]);
   showApp(true);
   setPane("files");
@@ -263,8 +304,13 @@ function selectRow(n) {
     return;
   }
   highlight();
-  loadPreview(n.path);
+  showFile(n.path);
   if (narrow()) setPane("preview");
+}
+
+function showFile(path) {
+  S.view = "file";
+  loadPreview(path);
 }
 
 function showLevelMenu(anchor, n) {
@@ -291,7 +337,7 @@ function onTreeKey(e) {
     const n = S.flat[k].n;
     S.selected = n.path;
     highlight();
-    if (n.type === "file") loadPreview(n.path);
+    if (n.type === "file") showFile(n.path);
   };
   switch (e.key) {
     case "ArrowDown": go(i + 1); break;
@@ -346,16 +392,117 @@ async function loadPreview(path, { quiet = false } = {}) {
   }
 }
 
+function viewSwitch() {
+  const btn = (v, label) => h("button", {
+    class: "seg-btn" + (S.view === v ? " on" : ""), type: "button", "aria-pressed": String(S.view === v),
+    onclick: () => setView(v),
+  }, label);
+  return h("div", { class: "seg", role: "group", "aria-label": "Preview mode" }, btn("file", "File"), btn("output", "Output"));
+}
+
+function setView(v) {
+  S.view = v;
+  if (v === "output" && (!S.output || S.outputStale)) loadOutput();
+  renderPreview();
+}
+
+let outputTimer = null;
+function scheduleOutput() {
+  clearTimeout(outputTimer);
+  outputTimer = setTimeout(loadOutput, 300);
+}
+
+async function loadOutput() {
+  const seq = ++S.outputSeq;
+  S.outputLoading = true;
+  renderPreview({ keepScroll: true });
+  try {
+    const r = await buildBundle({ view: true, quiet: true });
+    if (seq !== S.outputSeq) return;
+    S.output = r;
+    S.outputStale = false;
+    if (S.outputPart >= r.parts.length) S.outputPart = 0;
+  } catch (e) {
+    if (seq === S.outputSeq && e.status !== 499) fail(e);
+  } finally {
+    if (seq === S.outputSeq) {
+      S.outputLoading = false;
+      renderPreview({ keepScroll: true });
+    }
+  }
+}
+
+// Text goes in as plain text nodes. Past a few thousand lines it is one block, which is far cheaper to draw.
+function fillText(body, text, { structure = false, keepScroll = false, before = [] } = {}) {
+  const frag = document.createDocumentFragment();
+  frag.append(...before);
+  let shown = text;
+  let cut = false;
+  if (shown.length > MAX_OUTPUT_CHARS) {
+    shown = shown.slice(0, MAX_OUTPUT_CHARS);
+    cut = true;
+  }
+  const lines = shown.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  if (lines.length > MAX_STYLED_LINES) {
+    frag.append(h("span", { class: "line" }, lines.join("\n")));
+  } else {
+    for (const line of lines) {
+      const m = MARKER.exec(line);
+      let cls = "line";
+      if (structure && TAG_LINE.test(line)) cls += " tag";
+      else if (structure && HEAD_LINE.test(line)) cls += " head";
+      frag.append(m
+        ? h("span", { class: cls + " omitted" }, line.slice(0, m.index), h("span", { class: "marker" }, m[0]), line.slice(m.index + m[0].length))
+        : h("span", { class: cls }, line));
+    }
+  }
+  if (cut) frag.append(h("div", { class: "empty" }, "… showing the first part only. Copy or save to get everything."));
+  const top = body.scrollTop;
+  body.replaceChildren(frag);
+  body.scrollTop = keepScroll ? top : 0;
+}
+
+function renderOutput(head, body, keepScroll) {
+  const r = S.output;
+  const parts = r ? r.parts : [];
+  const part = parts[Math.min(S.outputPart, Math.max(parts.length - 1, 0))];
+  const select = parts.length > 1
+    ? h("select", {
+        class: "part-select", "aria-label": "Part",
+        onchange: () => { S.outputPart = Number(select.value); renderPreview(); },
+      }, parts.map((p, i) => h("option", { value: String(i), selected: i === S.outputPart }, `Part ${p.index} of ${p.count} · ~${fmtTokens(p.tokens)}`)))
+    : null;
+  head.replaceChildren(...[
+    viewSwitch(),
+    h("span", { class: "file-path" }, "final output"),
+    select,
+    h("span", { class: "grow" }),
+    r ? h("span", {}, parts.length > 1 ? `~${fmtTokens(r.tokens)} tokens in ${parts.length} parts` : `~${fmtTokens(r.tokens)} tokens`) : null,
+  ].filter(Boolean));
+  if (!part) {
+    body.replaceChildren(h("div", { class: "empty" }, S.outputLoading ? "Building the output…" : "Nothing to show yet."));
+    return;
+  }
+  const note = S.outputStale || S.outputLoading ? [h("div", { class: "notice" }, "Updating…")] : [];
+  fillText(body, part.text, { structure: true, keepScroll, before: note });
+}
+
 function renderPreview({ keepScroll = false } = {}) {
-  const p = S.preview;
   const head = $("preview-header");
   const body = $("preview-body");
+  if (S.view === "output") {
+    renderOutput(head, body, keepScroll);
+    return;
+  }
+  const p = S.preview;
   if (!p) {
-    head.replaceChildren();
+    head.replaceChildren(viewSwitch());
     body.replaceChildren(h("div", { class: "empty" }, "Select a file to see what it adds to the bundle."));
     return;
   }
   head.replaceChildren(...[
+    viewSwitch(),
     h("span", { class: "file-path", title: p.path }, p.path),
     h("span", { class: `badge ${BADGE_CLASS[p.badge] || ""}` }, p.badge),
     h("span", { class: "grow" }),
@@ -365,24 +512,16 @@ function renderPreview({ keepScroll = false } = {}) {
     }, "Include"),
   ].filter(Boolean)); // replaceChildren would print a literal "null"
 
-  const frag = document.createDocumentFragment();
-  if (!p.included) frag.append(h("div", { class: "notice" }, "Not in the bundle. This is what it would add."));
   if (p.text == null) {
-    frag.append(h("div", { class: "empty" }, p.note ? capitalize(p.note) + "." : "Nothing to show for this file."));
-  } else {
-    const lines = p.text.split("\n");
-    if (lines[lines.length - 1] === "") lines.pop();
-    for (const line of lines) {
-      const m = MARKER.exec(line);
-      frag.append(m
-        ? h("span", { class: "line omitted" }, line.slice(0, m.index), h("span", { class: "marker" }, m[0]), line.slice(m.index + m[0].length))
-        : h("span", { class: "line" }, line));
-    }
-    if (p.truncated) frag.append(h("div", { class: "empty" }, "… preview truncated"));
+    const msg = p.note ? capitalize(p.note) + "." : "Nothing to show for this file.";
+    body.replaceChildren(...(p.included ? [] : [h("div", { class: "notice" }, "Not in the bundle.")]), h("div", { class: "empty" }, msg));
+    return;
   }
-  const top = body.scrollTop;
-  body.replaceChildren(frag);
-  body.scrollTop = keepScroll ? top : 0;
+  fillText(body, p.text, {
+    keepScroll,
+    before: p.included ? [] : [h("div", { class: "notice" }, "Not in the bundle. This is what it would add.")],
+  });
+  if (p.truncated) body.append(h("div", { class: "empty" }, "… preview truncated"));
 }
 
 // --- meter and budget --------------------------------------------------------------------------------------
@@ -394,12 +533,18 @@ function renderCounts() {
 
 function renderMeter() {
   const t = S.tree.totals;
-  const budget = S.state.settings.budget;
-  $("meter-num").textContent = (t.exact ? "" : "~") + fmtTokens(t.tokens) + (budget ? ` / ${fmtTokens(budget)}` : " tokens");
-  const ratio = budget ? t.tokens / budget : 0;
+  const st = S.state.settings;
+  const budget = st.budget;
+  const splitting = !!(st.split && budget);
+  const parts = t.parts || 1;
+  let label = (t.exact ? "" : "~") + fmtTokens(t.tokens);
+  if (splitting) label += ` · ${parts} part${parts === 1 ? "" : "s"} of up to ${fmtTokens(budget)}`;
+  else label += budget ? ` / ${fmtTokens(budget)}` : " tokens";
+  $("meter-num").textContent = label;
+  const ratio = splitting ? t.tokens / (budget * parts) : budget ? t.tokens / budget : 0;
   const fill = $("meter-fill");
   fill.style.width = Math.min(100, ratio * 100) + "%";
-  fill.className = "bar-fill" + (ratio > 1 ? " over" : ratio > 0.8 ? " warn" : "");
+  fill.className = "bar-fill" + (!splitting && ratio > 1 ? " over" : !splitting && ratio > 0.8 ? " warn" : "");
   let isPreset = false;
   for (const b of document.querySelectorAll(".preset")) {
     const on = Number(b.dataset.budget) === budget;
@@ -409,16 +554,29 @@ function renderMeter() {
   const input = $("budget-input");
   if (document.activeElement !== input) input.value = budget && !isPreset ? fmtTokens(budget) : "";
   $("fit-btn").disabled = S.busy || !budget;
+  const sb = $("split-btn");
+  sb.classList.toggle("on", splitting);
+  sb.setAttribute("aria-pressed", String(splitting));
+  sb.disabled = S.busy;
 }
 
 async function setBudget(n) {
   try {
-    await post("/api/settings", { budget: n });
-    S.state.settings.budget = n;
+    // Without a budget there is no part size, so splitting switches off with it.
+    S.state.settings = await post("/api/settings", n === null && S.state.settings.split ? { budget: null, split: false } : { budget: n });
   } catch (e) {
     return fail(e);
   }
   await refresh({ analyze: false });
+}
+
+async function toggleSplit() {
+  const st = S.state.settings;
+  if (!st.split && !st.budget) {
+    toast("Pick a budget first. It becomes the size of each part.", "warn");
+    return;
+  }
+  await saveSettings({ split: !st.split });
 }
 
 async function fit() {
@@ -462,15 +620,18 @@ async function resetAll() {
 
 // --- copy and save ---------------------------------------------------------------------------------------------
 
-async function buildBundle() {
-  setStatus("Building…");
+const isSplitting = () => !!(S.state.settings.split && S.state.settings.budget);
+
+async function buildBundle({ view = false, quiet = false } = {}) {
+  if (!quiet) setStatus("Building…");
   try {
-    const { job } = await post("/api/bundle", {});
-    const res = await waitJob(job, (j) => setStatus(`Building… ${j.done} / ${j.total}`));
+    const { job } = await post("/api/bundle", { view });
+    const res = await waitJob(job, (j) => { if (!quiet) setStatus(`Building… ${j.done} / ${j.total}`); });
+    if (res.status === "cancelled") throw new ApiError("cancelled", 499);
     if (res.status !== "done") throw new ApiError(res.error || "The bundle was not built.");
     return res.result;
   } finally {
-    setStatus("");
+    if (!quiet) setStatus("");
   }
 }
 
@@ -509,21 +670,28 @@ async function copyBundle() {
     // require the write to begin inside the click, even though building takes a moment.
     const built = buildBundle();
     let copied = false;
-    try {
-      if (navigator.clipboard && window.ClipboardItem) {
-        const blob = built.then((r) => new Blob([r.text], { type: "text/plain" }));
-        await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
-        copied = true;
-      }
-    } catch { /* fall through */ }
+    if (!isSplitting()) {
+      try {
+        if (navigator.clipboard && window.ClipboardItem) {
+          const blob = built.then((r) => new Blob([r.parts[0].text], { type: "text/plain" }));
+          await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+          copied = true;
+        }
+      } catch { /* fall through */ }
+    }
     const r = await built;
-    if (!copied) copied = await copyFallback(r.text);
+    if (r.parts.length > 1) {
+      showParts(r);
+      return;
+    }
+    const text = r.parts[0].text;
+    if (!copied) copied = await copyFallback(text);
     if (copied) {
       const budget = S.state.settings.budget;
       const over = budget && r.tokens > budget ? ` (over your ${fmtTokens(budget)} budget)` : "";
       toast(`Copied about ${fmtTokens(r.tokens)} tokens from ${r.files} files${over}.`, "ok");
     } else {
-      showManualCopy(r.text);
+      showManualCopy(text);
     }
   } catch (e) {
     fail(e);
@@ -532,22 +700,160 @@ async function copyBundle() {
   }
 }
 
-async function saveBundle() {
-  setBusy(true);
-  try {
-    const r = await buildBundle();
-    const url = URL.createObjectURL(new Blob([r.text], { type: "text/markdown" }));
-    const a = h("a", { href: url, download: `${S.state.name}.ctxdump.md` });
+// One clipboard holds one text, so a split bundle is copied part by part.
+function showParts(r) {
+  let modal = null;
+  const rows = r.parts.map((p) => {
+    const btn = h("button", {
+      class: "btn btn-secondary small", type: "button",
+      onclick: async () => {
+        const ok = await copyFallback(p.text);
+        btn.textContent = ok ? "Copied ✓" : "Copy failed";
+        if (!ok) showManualCopy(p.text);
+      },
+    }, "Copy");
+    return h("div", { class: "part-row" },
+      h("span", { class: "part-name" }, `Part ${p.index} of ${p.count}`),
+      h("span", { class: "part-meta" }, `~${fmtTokens(p.tokens)} tokens · ${p.files} file${p.files === 1 ? "" : "s"}`),
+      btn);
+  });
+  modal = openModal({
+    title: `Split into ${r.parts.length} parts`, wide: true,
+    content: [
+      h("p", {}, "Paste the parts into your chat one after another, in order. Each part says which one it is."),
+      h("div", { class: "parts" }, rows),
+    ],
+    actions: [h("button", { class: "btn btn-secondary", type: "button", onclick: () => { modal.close(); openSaveCard(r); } }, "Save as files…")],
+  });
+}
+
+function partName(name, index, count) {
+  if (count === 1) return name;
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : "";
+  return `${stem}.part-${index}-of-${count}${ext}`;
+}
+
+async function downloadParts(r, name) {
+  for (const p of r.parts) {
+    const url = URL.createObjectURL(new Blob([p.text], { type: "text/markdown" }));
+    const a = h("a", { href: url, download: partName(name, p.index, p.count) });
     document.body.append(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-    toast(`Saved about ${fmtTokens(r.tokens)} tokens from ${r.files} files.`, "ok");
+    if (r.parts.length > 1) await sleep(300); // gives the browser time to start each download
+  }
+  toast(r.parts.length === 1 ? `Downloaded ${name}.` : `Downloaded ${r.parts.length} files.`, "ok");
+}
+
+async function saveBundle() {
+  setBusy(true);
+  let r;
+  try {
+    r = await buildBundle();
   } catch (e) {
     fail(e);
+    return;
   } finally {
     setBusy(false);
   }
+  openSaveCard(r);
+}
+
+function confirmReplace(message) {
+  return new Promise((resolve) => {
+    let decided = false;
+    const answer = (v) => { decided = true; resolve(v); modal.close(); };
+    const modal = openModal({
+      title: "Replace existing files?",
+      content: [h("p", {}, `These already exist: ${message.replace(/^already exists: /, "")}.`), h("p", { class: "hint" }, "Replacing overwrites them.")],
+      actions: [
+        h("button", { class: "btn btn-secondary", type: "button", onclick: () => answer(false) }, "Cancel"),
+        h("button", { class: "btn btn-primary", type: "button", onclick: () => answer(true) }, "Replace"),
+      ],
+      onClose: () => { if (!decided) resolve(false); },
+    });
+  });
+}
+
+async function saveToFolder(modal, dir, name, overwrite = false) {
+  setStatus("Saving…");
+  try {
+    const { job } = await post("/api/save", { dir, name, overwrite });
+    const res = await waitJob(job);
+    if (res.status === "error") {
+      if (res.error_code === "exists" && !overwrite) {
+        setStatus("");
+        if (await confirmReplace(res.error)) await saveToFolder(modal, dir, name, true);
+        return;
+      }
+      throw new ApiError(res.error);
+    }
+    if (res.status !== "done") return;
+    modal.close();
+    S.prefs.save_dir = res.result.dir;
+    const files = res.result.files;
+    toast(files.length === 1 ? `Saved ${files[0].path}` : `Saved ${files.length} files to ${res.result.dir}`, "ok", 8000);
+  } catch (e) {
+    fail(e);
+  } finally {
+    setStatus("");
+  }
+}
+
+function openSaveCard(r) {
+  const server = !!S.caps.server_save;
+  const base = `${S.state.name}.ctxdump.md`;
+  const dir = h("input", { type: "text", value: S.prefs.save_dir || "", "aria-label": "Folder" });
+  const name = h("input", { type: "text", value: base, "aria-label": "File name", class: "wide" });
+  const list = h("div", { class: "save-list" });
+  const fileName = () => name.value.trim() || base;
+  const draw = () => list.replaceChildren(...r.parts.map((p) => h("div", { class: "save-file" },
+    h("span", {}, partName(fileName(), p.index, p.count)), h("span", {}, `~${fmtTokens(p.tokens)} tokens`))));
+  name.addEventListener("input", draw);
+  draw();
+
+  const browse = h("button", {
+    class: "btn btn-secondary small", type: "button",
+    onclick: async () => { const p = await chooseFolder(dir.value.trim() || null); if (p) dir.value = p; },
+  }, "Browse…");
+  const rows = [];
+  if (server) rows.push(h("label", {}, "Folder"), dir, browse);
+  rows.push(h("label", {}, "File name"), name);
+
+  let modal = null;
+  const download = h("button", {
+    class: server ? "btn btn-secondary" : "btn btn-primary", type: "button",
+    onclick: () => { modal.close(); downloadParts(r, fileName()); },
+  }, "Download");
+  const save = server ? h("button", {
+    class: "btn btn-primary", type: "button",
+    onclick: () => {
+      const d = dir.value.trim();
+      if (!d) { toast("Choose a folder first.", "warn"); return; }
+      saveToFolder(modal, d, fileName());
+    },
+  }, "Save to folder") : null;
+  const enter = (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault(); // keeps the Enter keypress from reaching whatever regains focus afterwards
+    (save || download).click();
+  };
+  name.addEventListener("keydown", enter);
+  dir.addEventListener("keydown", enter);
+
+  const notes = [];
+  if (r.parts.length > 1) notes.push(`The bundle is split into ${r.parts.length} files, one per part.`);
+  notes.push(server
+    ? "Download hands the file to your browser, which picks the place and may ask before saving several files."
+    : "Your browser decides where downloads go, and may ask before saving several files.");
+  modal = openModal({
+    title: r.parts.length > 1 ? `Save ${r.parts.length} files` : "Save bundle", wide: true,
+    content: [h("div", { class: "save-grid" }, rows), list, h("p", { class: "hint" }, notes.join(" "))],
+    actions: [download, save].filter(Boolean),
+  });
 }
 
 // --- settings -------------------------------------------------------------------------------------------------------
@@ -607,10 +913,74 @@ async function quit() {
 
 // --- choosing a folder ------------------------------------------------------------------------------------------------------
 
+// The in-page folder browser: used when there is no native dialog, and for browsing in general.
+function folderBrowser() {
+  let cur = null;
+  const crumb = h("span", { class: "cur" });
+  const up = h("button", { class: "btn btn-secondary small", type: "button", disabled: true }, "Up");
+  const list = h("div", { class: "dirlist" });
+  const roots = h("div", { class: "roots" });
+
+  async function load(path) {
+    let d;
+    try {
+      d = await get("/api/list_dir", path ? { path } : {});
+    } catch (e) {
+      toast(e.message, "error");
+      return;
+    }
+    cur = d.path;
+    crumb.textContent = d.path;
+    up.disabled = !d.parent;
+    up.onclick = () => d.parent && load(d.parent);
+    const sep = d.path.includes("\\") ? "\\" : "/";
+    list.replaceChildren(...(d.dirs.length
+      ? d.dirs.map((name) => h("button", { type: "button", onclick: () => load(d.path.endsWith(sep) ? d.path + name : d.path + sep + name) }, name))
+      : [h("div", { class: "none" }, "No sub-folders here.")]));
+  }
+
+  get("/api/roots").then((rs) => roots.replaceChildren(...rs.map((r) =>
+    h("button", { class: "chip", type: "button", onclick: () => load(r.path) }, r.name)))).catch(() => {});
+  return { el: h("div", {}, roots, h("div", { class: "crumbs" }, up, crumb), list), load, current: () => cur };
+}
+
+async function pickNativePath(initial) {
+  setStatus("Waiting for the folder dialog…");
+  try {
+    const { job } = await post("/api/pick_folder", initial ? { initial } : {});
+    const res = await waitJob(job);
+    if (res.status === "error") throw new ApiError(res.error);
+    return res.status === "done" ? res.result.path : null;
+  } catch (e) {
+    fail(e);
+    return null;
+  } finally {
+    setStatus("");
+  }
+}
+
+// Resolves to a folder path, or null if the person backed out.
+function chooseFolder(initial) {
+  if (S.caps.native_picker) return pickNativePath(initial);
+  return new Promise((resolve) => {
+    let done = false;
+    const br = folderBrowser();
+    const use = h("button", {
+      class: "btn btn-primary", type: "button",
+      onclick: () => { done = true; modal.close(); resolve(br.current()); },
+    }, "Use this folder");
+    const modal = openModal({
+      title: "Choose a folder", wide: true, content: br.el, actions: [use],
+      onClose: () => { if (!done) resolve(null); },
+    });
+    br.load(initial);
+  });
+}
+
 function openFolderModal() {
-  let curPath = null;
   let modal = null;
   const open = (p) => { modal.close(); openProject(p); };
+  const br = folderBrowser();
 
   const input = h("input", {
     type: "text", placeholder: "Paste a folder path", value: S.state.root || "", "aria-label": "Folder path",
@@ -621,33 +991,13 @@ function openFolderModal() {
     },
   });
   const nativeBtn = S.caps.native_picker
-    ? h("button", { class: "btn btn-secondary", type: "button", onclick: () => pickNative(modal, curPath) }, "Choose folder…")
+    ? h("button", {
+        class: "btn btn-secondary", type: "button",
+        onclick: async () => { const p = await pickNativePath(br.current()); if (p) open(p); },
+      }, "Choose folder…")
     : null;
   const openBtn = h("button", { class: "btn btn-primary", type: "button", onclick: () => input.value.trim() && open(input.value.trim()) }, "Open");
-  const crumb = h("span", { class: "cur" });
-  const up = h("button", { class: "btn btn-secondary small", type: "button", disabled: true }, "Up");
-  const list = h("div", { class: "dirlist" });
-  const roots = h("div", { class: "roots" });
-  const useBtn = h("button", { class: "btn btn-primary", type: "button", onclick: () => curPath && open(curPath) }, "Use this folder");
-
-  async function load(path) {
-    let d;
-    try {
-      d = await get("/api/list_dir", path ? { path } : {});
-    } catch (e) {
-      toast(e.message, "error");
-      return;
-    }
-    curPath = d.path;
-    crumb.textContent = d.path;
-    up.disabled = !d.parent;
-    up.onclick = () => d.parent && load(d.parent);
-    const sep = d.path.includes("\\") ? "\\" : "/";
-    list.replaceChildren(...(d.dirs.length
-      ? d.dirs.map((name) => h("button", { type: "button", onclick: () => load(d.path.endsWith(sep) ? d.path + name : d.path + sep + name) }, name))
-      : [h("div", { class: "none" }, "No sub-folders here.")]));
-  }
-
+  const useBtn = h("button", { class: "btn btn-primary", type: "button", onclick: () => br.current() && open(br.current()) }, "Use this folder");
   const recents = (S.state.recent || []).map((p) =>
     h("button", { class: "chip", type: "button", title: p, onclick: () => open(p) }, baseName(p)));
 
@@ -658,38 +1008,17 @@ function openFolderModal() {
       recents.length ? h("div", { class: "section-title" }, "Recent") : null,
       recents.length ? h("div", { class: "recents" }, recents) : null,
       h("div", { class: "section-title" }, "Browse"),
-      roots,
-      h("div", { class: "crumbs" }, up, crumb),
-      list,
+      br.el,
     ],
     actions: [useBtn],
   });
-  get("/api/roots").then((rs) => roots.replaceChildren(...rs.map((r) =>
-    h("button", { class: "chip", type: "button", onclick: () => load(r.path) }, r.name)))).catch(() => {});
-  load(S.state.root ? parentOf2(S.state.root) : null);
+  br.load(S.state.root ? parentOf2(S.state.root) : null);
 }
 
 // Parent folder of an absolute path in either style, for starting the browser next to the current project.
 function parentOf2(p) {
   const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
   return i > 0 ? p.slice(0, i) : p;
-}
-
-async function pickNative(modal, initial) {
-  setStatus("Waiting for the folder dialog…");
-  try {
-    const { job } = await post("/api/pick_folder", initial ? { initial } : {});
-    const res = await waitJob(job);
-    if (res.status === "error") throw new ApiError(res.error);
-    if (res.status === "done" && res.result.path) {
-      modal.close();
-      await openProject(res.result.path);
-    }
-  } catch (e) {
-    fail(e);
-  } finally {
-    setStatus("");
-  }
 }
 
 // --- start-up -------------------------------------------------------------------------------------------------------------
@@ -703,6 +1032,8 @@ function wire() {
   $("reset-btn").onclick = resetAll;
   $("fit-btn").onclick = fit;
   $("unfit-btn").onclick = clearFit;
+  $("split-btn").onclick = toggleSplit;
+  $("theme-btn").onclick = () => openThemeMenu($("theme-btn"));
   for (const t of document.querySelectorAll(".tab")) t.onclick = () => setPane(t.dataset.pane);
   for (const b of document.querySelectorAll(".preset")) {
     b.onclick = () => {
@@ -733,12 +1064,13 @@ async function boot() {
     return;
   }
   try {
-    [S.state, S.caps] = await Promise.all([get("/api/state"), get("/api/capabilities")]);
+    [S.state, S.caps, S.prefs] = await Promise.all([get("/api/state"), get("/api/capabilities"), get("/api/prefs")]);
   } catch (e) {
     fail(e);
     return;
   }
   wire();
+  applyTheme(S.prefs.theme);
   renderTop();
   if (S.state.open) {
     await loadProject();

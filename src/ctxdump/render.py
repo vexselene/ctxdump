@@ -76,45 +76,33 @@ def _budget_lines(entries: list[Entry], budget: BudgetInfo) -> list[str]:
     return out
 
 
-def render(name: str, entries: list[Entry], version: str, budget: BudgetInfo | None = None) -> str:
-    with_text = [e for e in entries if e.text is not None]
-    total = sum(e.tokens for e in with_text)
+def _tag(e: Entry) -> str:
+    return e.lang or os.path.splitext(e.path)[1].lstrip(".")
 
-    out = [
-        f"# {name}",
-        "",
-        f"> ctxdump {version} · {len(entries)} files listed · "
-        f"{len(with_text)} with content · ~{total} tokens",
-        "",
-        "## Directory tree",
-        "",
-        "```text",
-        *_tree_lines(entries),
-        "```",
-        "",
-        "## Files",
-        "",
-    ]
 
-    for e in with_text:
-        fence = _fence(e.text)
-        tag = e.lang or os.path.splitext(e.path)[1].lstrip(".")
-        out += [
-            f'<file path="{e.path}" level="{e.level}">',
-            f"{fence}{tag}",
-            e.text.rstrip("\n"),
-            fence,
-            "</file>",
-            "",
-        ]
+def file_lines(path: str, level: int, tag: str, text: str, piece: str | None = None) -> list[str]:
+    """One file's block in the bundle. `piece` marks a slice of a file that was split across parts."""
+    fence = _fence(text)
+    attrs = f'path="{path}" level="{level}"' + (f' piece="{piece}"' if piece else "")
+    return [f"<file {attrs}>", f"{fence}{tag}", text.rstrip("\n"), fence, "</file>", ""]
 
+
+def entry_lines(e: Entry) -> list[str]:
+    return file_lines(e.path, e.level, _tag(e), e.text)
+
+
+def tree_section(entries: list[Entry]) -> list[str]:
+    return ["## Directory tree", "", "```text", *_tree_lines(entries), "```", ""]
+
+
+def report_section(entries: list[Entry], budget: BudgetInfo | None = None) -> list[str]:
     omitted = sum(e.omitted_lines for e in entries)
     notes = [e for e in entries if e.note]
     withheld = {
         k: sum(1 for e in entries if e.text is None and e.lines and e.kind == k and not e.note)
         for k in ("docs", "other")
     }
-    out += ["## Report", "", f"- Lines omitted from stripped bodies or removed items: {omitted}"]
+    out = ["## Report", "", f"- Lines omitted from stripped bodies or removed items: {omitted}"]
     if budget is not None:
         out += _budget_lines(entries, budget)
     if withheld["docs"]:
@@ -125,4 +113,24 @@ def render(name: str, entries: list[Entry], version: str, budget: BudgetInfo | N
         out += [f"- `{e.path}`: {e.note}" for e in notes]
     else:
         out.append("- No warnings.")
+    return out
+
+
+def render(name: str, entries: list[Entry], version: str, budget: BudgetInfo | None = None) -> str:
+    with_text = [e for e in entries if e.text is not None]
+    total = sum(e.tokens for e in with_text)
+
+    out = [
+        f"# {name}",
+        "",
+        f"> ctxdump {version} · {len(entries)} files listed · "
+        f"{len(with_text)} with content · ~{total} tokens",
+        "",
+        *tree_section(entries),
+        "## Files",
+        "",
+    ]
+    for e in with_text:
+        out += entry_lines(e)
+    out += report_section(entries, budget)
     return "\n".join(out) + "\n"

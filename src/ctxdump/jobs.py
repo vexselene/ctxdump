@@ -23,6 +23,7 @@ class Job:
     message: str = ""
     result: Any = None
     error: str = ""
+    error_code: str = ""
     _cancel: threading.Event = field(default_factory=threading.Event, repr=False)
     _finished: threading.Event = field(default_factory=threading.Event, repr=False)
 
@@ -47,7 +48,7 @@ class Job:
         out = {
             "id": self.id, "kind": self.kind, "status": self.status,
             "done": self.done, "total": self.total, "message": self.message,
-            "error": self.error,
+            "error": self.error, "error_code": self.error_code,
         }
         if self.status == "done":
             out["result"] = self.result
@@ -85,6 +86,7 @@ class Jobs:
             job.status = "cancelled"
         except Exception as exc:  # noqa: BLE001 - reported to the caller, never raised
             job.error = str(exc) or exc.__class__.__name__
+            job.error_code = getattr(exc, "code", "")
             job.status = "error"
             if exc.__class__.__name__ != "ApiError":
                 traceback.print_exc(file=sys.stderr)

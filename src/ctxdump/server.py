@@ -55,9 +55,9 @@ SECURITY_HEADERS = {
 
 
 class HttpError(Exception):
-    def __init__(self, status: int, message: str, headers: dict | None = None) -> None:
+    def __init__(self, status: int, message: str, headers: dict | None = None, code: str = "") -> None:
         super().__init__(message)
-        self.status, self.message, self.headers = status, message, headers or {}
+        self.status, self.message, self.headers, self.code = status, message, headers or {}, code
 
 
 # --- address and host checks ----------------------------------------------------------------
@@ -160,6 +160,10 @@ def _pick(app: "GuiServer", args: dict, client: str):
 
     return {"job": app.api.jobs.start("pick", run).id}
 
+def _save(app: "GuiServer", args: dict, client: str):
+    if not is_loopback_addr(client):
+        raise HttpError(403, "saving to disk is only available on the computer running ctxdump; use Download instead")
+    return {"job": app.api.save(_str(args, "dir"), _str(args, "name"), bool(_optional_bool(args, "overwrite")))}
 
 # (method, route) -> function(app, args, client_ip)
 ROUTES: dict[tuple[str, str], Callable] = {
@@ -179,7 +183,10 @@ ROUTES: dict[tuple[str, str], Callable] = {
     ("POST", "settings"): lambda a, x, c: a.api.set_settings(**x),
     ("POST", "analyze"): lambda a, x, c: {"job": a.api.analyze()},
     ("POST", "fit"): lambda a, x, c: {"job": a.api.fit(x.get("target"))},
-    ("POST", "bundle"): lambda a, x, c: {"job": a.api.bundle(x.get("budget"))},
+    ("POST", "bundle"): lambda a, x, c: {"job": a.api.bundle(x.get("budget"), x.get("split"), bool(x.get("view")))},
+    ("GET", "prefs"): lambda a, x, c: a.api.prefs(),
+    ("POST", "prefs"): lambda a, x, c: a.api.set_prefs(**x),
+    ("POST", "save"): _save,
     ("POST", "cancel"): lambda a, x, c: a.api.cancel(_str(x, "id")),
     ("POST", "pick_folder"): _pick,
     ("POST", "new_link"): lambda a, x, c: {"code": a.mint_code()},
@@ -322,6 +329,7 @@ class GuiServer:
         return {
             "version": __version__,
             "native_picker": self.picker is not None and is_loopback_addr(client),
+            "server_save": is_loopback_addr(client),
             "lan": self.lan,
         }
 
@@ -363,7 +371,10 @@ def _make_handler(app: GuiServer):
                        "application/json; charset=utf-8", extra)
 
         def _error(self, err: HttpError) -> None:
-            self._json(err.status, {"error": err.message}, err.headers)
+            body = {"error": err.message}
+            if err.code:
+                body["code"] = err.code
+            self._json(err.status, body, err.headers)
 
         # -- entry points --
 
@@ -491,7 +502,7 @@ def _make_handler(app: GuiServer):
             try:
                 result = fn(app, args, self.client_address[0])
             except ApiError as exc:
-                raise HttpError(400, str(exc)) from None
+                raise HttpError(400, str(exc), code=exc.code) from None
             self._json(200, result)
 
     return Handler

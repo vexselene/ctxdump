@@ -81,6 +81,7 @@ class Config:
     include_docs: bool = False          # show docs in full instead of listing them
     include_other: bool = False         # show unsupported file types in full
     max_file_bytes: int = 1_000_000     # larger files are listed without being read
+    split: bool = False                 # cut the bundle into parts of `budget` tokens instead of trimming
 
     def resolve(self, rel: str) -> Settings:
         d = self.defaults
@@ -110,6 +111,7 @@ def load_config(path: Path) -> Config:
     cfg.include_docs = bool(d.get("include_docs", False))
     cfg.include_other = bool(d.get("include_other", False))
     cfg.max_file_bytes = int(d.get("max_file_bytes", cfg.max_file_bytes))
+    cfg.split = bool(d.get("split", False))
     for r in raw.get("rule", []):
         if "path" not in r:
             raise ValueError("every [[rule]] needs a 'path'")

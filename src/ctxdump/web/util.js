@@ -84,12 +84,13 @@ export function openMenu(anchor, items) {
 }
 
 // --- modal ----------------------------------------------------------------------------------------
-export function openModal({ title, content, actions = [], wide = false }) {
+export function openModal({ title, content, actions = [], wide = false, onClose = null }) {
   const previous = document.activeElement;
   const close = () => {
     backdrop.remove();
     document.removeEventListener("keydown", onKey, true);
     if (previous && previous.isConnected && previous.offsetParent !== null) previous.focus();
+    if (onClose) onClose();
   };
   const onKey = (e) => {
     if (e.key === "Escape") { e.stopPropagation(); close(); }

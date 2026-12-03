@@ -278,7 +278,7 @@ def test_end_to_end_session(srv, project):
     assert status == 200 and prev["text"]
     status, _, b = call(srv, "POST", "/api/bundle", body={}, token=token)
     job = wait_job(srv, token, b["job"])
-    assert job["status"] == "done" and "## Directory tree" in job["result"]["text"]
+    assert job["status"] == "done" and "## Directory tree" in job["result"]["parts"][0]["text"]
     assert call(srv, "POST", "/api/settings", body={"default_level": 2}, token=token)[0] == 200
 
 
@@ -396,3 +396,53 @@ def test_packaged_scripts_never_build_html_from_strings():
         code = js.read_text(encoding="utf-8")
         for pattern in (r"innerHTML", r"outerHTML", r"insertAdjacentHTML", r"document\.write", r"\beval\(", r"new Function"):
             assert not re.search(pattern, code), f"{js.name} uses {pattern}"
+
+# --- prefs, split and save over http -----------------------------------------------------------------
+
+def test_preferences_over_http(srv):
+    token = login(srv)
+    assert call(srv, "GET", "/api/prefs", token=token)[2]["theme"] == "system"
+    assert call(srv, "POST", "/api/prefs", body={"theme": "dark"}, token=token)[2]["theme"] == "dark"
+    assert call(srv, "GET", "/api/prefs", token=token)[2]["theme"] == "dark"
+    status, _, body = call(srv, "POST", "/api/prefs", body={"theme": "pink"}, token=token)
+    assert status == 400 and "theme" in body["error"]
+
+
+def test_save_over_http_refuses_to_overwrite_and_reports_why(srv, project, tmp_path):
+    token = login(srv)
+    out = tmp_path / "out"
+    out.mkdir()
+    job = call(srv, "POST", "/api/open", body={"path": str(project)}, token=token)[2]["job"]
+    wait_job(srv, token, job)
+    assert call(srv, "GET", "/api/capabilities", token=token)[2]["server_save"] is True
+    first = call(srv, "POST", "/api/save", body={"dir": str(out), "name": "a.md"}, token=token)[2]["job"]
+    assert wait_job(srv, token, first)["status"] == "done" and (out / "a.md").is_file()
+    again = call(srv, "POST", "/api/save", body={"dir": str(out), "name": "a.md"}, token=token)[2]["job"]
+    res = wait_job(srv, token, again)
+    assert res["status"] == "error" and res["error_code"] == "exists"
+    redo = call(srv, "POST", "/api/save", body={"dir": str(out), "name": "a.md", "overwrite": True}, token=token)[2]["job"]
+    assert wait_job(srv, token, redo)["status"] == "done"
+    status, _, body = call(srv, "POST", "/api/save", body={"dir": str(out), "name": "../evil.md"}, token=token)
+    assert status == 400 and not (tmp_path / "evil.md").exists()
+    assert call(srv, "POST", "/api/save", body={"dir": str(out), "name": "x.md", "overwrite": "yes"}, token=token)[0] == 400
+
+
+def test_saving_to_disk_is_refused_for_remote_clients(tmp_path, web):
+    s = make_server(tmp_path, web)
+    try:
+        with pytest.raises(HttpError) as exc:
+            srvmod._save(s, {"dir": str(tmp_path), "name": "x.md"}, "192.168.1.9")
+        assert exc.value.status == 403
+        assert s.capabilities("192.168.1.9")["server_save"] is False
+    finally:
+        s.shutdown()
+
+
+def test_split_bundle_over_http(srv, project):
+    token = login(srv)
+    wait_job(srv, token, call(srv, "POST", "/api/open", body={"path": str(project)}, token=token)[2]["job"])
+    assert call(srv, "POST", "/api/settings", body={"split": True}, token=token)[0] == 200
+    assert call(srv, "POST", "/api/bundle", body={}, token=token)[0] == 400            # no budget yet
+    assert call(srv, "POST", "/api/settings", body={"budget": 100}, token=token)[0] == 200
+    res = wait_job(srv, token, call(srv, "POST", "/api/bundle", body={}, token=token)[2]["job"])["result"]
+    assert res["split"] and len(res["parts"]) > 1

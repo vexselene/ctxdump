@@ -10,6 +10,7 @@ from .clipboard import copy_text
 from .config import Config, load_config, parse_cli_rule, parse_level
 from .core import build
 from .render import render
+from .split import part_name, split_bundle
 from .stats import compute_stats, format_stats
 from .tokens import estimate_tokens
 
@@ -32,6 +33,8 @@ def _parser() -> argparse.ArgumentParser:
                    help="include unsupported file types in full instead of listing them")
     p.add_argument("--budget", type=int, metavar="TOKENS",
                    help="lower detail, biggest files first, until the bundle fits this many tokens")
+    p.add_argument("--split", type=int, metavar="TOKENS",
+                   help="instead of one bundle, write several files of at most this many tokens each")
     p.add_argument("--stats", action="store_true",
                    help="print estimated token cost per directory at each level, then exit")
     p.add_argument("--stats-depth", type=int, default=2, metavar="N",
@@ -90,6 +93,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.budget <= 0:
                 raise ValueError("--budget must be a positive number of tokens")
             cfg.budget = args.budget
+        if args.split is not None and args.split <= 0:
+            raise ValueError("--split must be a positive number of tokens")
         cfg.rules = [parse_cli_rule(s) for s in args.rule] + cfg.rules
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -115,6 +120,20 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
     text = render(name, entries, __version__, info)
+
+    if args.split:
+        parts = split_bundle(name, entries, __version__, args.split, info, full=text)
+        if len(parts) > 1:
+            if args.clipboard or args.output == "-":
+                print(f"error: the bundle needs {len(parts)} parts, which cannot go to the clipboard or "
+                      "stdout; use -o FILE", file=sys.stderr)
+                return 2
+            base = Path(args.output) if args.output else Path.cwd() / f"{name}.ctxdump.md"
+            for part in parts:
+                target = base.with_name(part_name(base.name, part.index, part.count))
+                target.write_text(part.text, encoding="utf-8", newline="\n")
+                print(f"wrote {target} (~{part.tokens} tokens)", file=sys.stderr)
+            return 0
 
     if args.clipboard:
         method = copy_text(text)

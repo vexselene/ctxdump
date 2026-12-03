@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import math
 import os
+import re
 import sys
 import threading
 from dataclasses import dataclass, field, replace
@@ -15,6 +17,7 @@ from .jobs import Job, Jobs
 from .render import render
 from .scan import FileInfo, scan
 from .selection import Selection
+from .split import part_name, split_bundle
 from .tokens import estimate_tokens
 
 BADGES = {0: "full", 1: "light", 2: "signatures", 3: "api only", 4: "tree only"}
@@ -26,6 +29,10 @@ FILE_OVERHEAD = 15   # rough tokens a file's wrapper adds
 
 class ApiError(Exception):
     """A problem the caller caused or can fix; the message is safe to show."""
+
+    def __init__(self, message: str, code: str = "") -> None:
+        super().__init__(message)
+        self.code = code            # a short machine-readable reason, e.g. "exists"
 
 
 def _level(value) -> int:
@@ -46,6 +53,24 @@ def _default_state_dir() -> Path:
         base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
     return Path(base) / "ctxdump"
 
+THEMES = ("system", "light", "dark")
+WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+
+
+def safe_filename(name: str) -> str:
+    """A file name that is safe to create on any system, or an ApiError."""
+    n = name.strip() if isinstance(name, str) else ""
+    if not n:
+        raise ApiError("enter a file name")
+    if len(n) > 150:
+        raise ApiError("that file name is too long")
+    if re.search(r'[<>:"/\\|?*\x00-\x1f]', n):
+        raise ApiError('a file name cannot contain < > : " / \\ | ? * or control characters')
+    if n in (".", "..") or n.endswith((" ", ".")):
+        raise ApiError("a file name cannot end with a space or a dot")
+    if n.split(".")[0].upper() in WINDOWS_RESERVED:
+        raise ApiError("that name is reserved on Windows; pick another")
+    return n
 
 @dataclass
 class Project:
@@ -185,6 +210,45 @@ class Api:
             parent = None
         return {"path": str(p), "parent": str(parent) if parent else None, "dirs": names}
 
+    # --- preferences (shared by every tab, kept between sessions) ------------------------------------
+
+    def _read_prefs(self) -> dict:
+        try:
+            raw = json.loads((self.state_dir / "prefs.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw = {}
+        return raw if isinstance(raw, dict) else {}
+
+    def prefs(self) -> dict:
+        raw = self._read_prefs()
+        theme = raw.get("theme") if raw.get("theme") in THEMES else "system"
+        save_dir = raw.get("save_dir")
+        if not (isinstance(save_dir, str) and os.path.isdir(save_dir)):
+            downloads = Path.home() / "Downloads"
+            save_dir = str(downloads if downloads.is_dir() else Path.home())
+        return {"theme": theme, "save_dir": save_dir}
+
+    def set_prefs(self, **changes) -> dict:
+        raw = self._read_prefs()
+        for key, value in changes.items():
+            if key == "theme":
+                if value not in THEMES:
+                    raise ApiError("theme must be system, light or dark")
+                raw["theme"] = value
+            elif key == "save_dir":
+                if not isinstance(value, str):
+                    raise ApiError("bad folder")
+                raw["save_dir"] = value
+            else:
+                raise ApiError(f"unknown preference: {key}")
+        with self._lock:
+            try:
+                self.state_dir.mkdir(parents=True, exist_ok=True)
+                (self.state_dir / "prefs.json").write_text(json.dumps(raw), encoding="utf-8")
+            except OSError:
+                pass  # preferences are a convenience, never an error
+        return self.prefs()
+    
     # --- opening a project ----------------------------------------------------------------
 
     def open_project(self, path: str) -> str:
@@ -227,7 +291,7 @@ class Api:
                 settings={
                     "default_level": c.defaults.level, "max_body_lines": c.defaults.max_body_lines,
                     "include_docs": c.include_docs, "include_other": c.include_other,
-                    "budget": c.budget,
+                    "budget": c.budget, "split": c.split,
                 },
             )
         return out
@@ -248,6 +312,10 @@ class Api:
                 if value is not None and (not isinstance(value, int) or value <= 0):
                     raise ApiError("budget must be a positive number")
                 c.budget = value
+            elif key == "split":
+                if not isinstance(value, bool):
+                    raise ApiError("split must be true or false")
+                c.split = value
             else:
                 raise ApiError(f"unknown setting: {key}")
         return self.state()["settings"]
@@ -373,17 +441,24 @@ class Api:
             return levels
 
         finish(root)
+        parts = None
         if all_cached:
-            meter, meter_exact = estimate_tokens(render(pr.name, render_entries, __version__)), True
+            full = render(pr.name, render_entries, __version__)
+            meter, meter_exact = estimate_tokens(full), True
+            if pr.cfg.split and pr.cfg.budget:
+                parts = len(split_bundle(pr.name, render_entries, __version__, pr.cfg.budget, full=full))
         else:
             meter = root["tokens"] + FILE_OVERHEAD * root["n_included"] + LINE_OVERHEAD * (listed - hidden_n)
             meter_exact = False
+            if pr.cfg.split and pr.cfg.budget:
+                parts = max(1, math.ceil(meter / pr.cfg.budget))
         return {
             "project": {"name": pr.name, "root": str(pr.root)},
             "root": root,
             "totals": {
                 "files": listed, "included": root["n_included"], "hidden": hidden_n,
                 "tokens": meter, "exact": meter_exact, "budget": pr.cfg.budget,
+                "split": pr.cfg.split, "parts": parts,
             },
         }
 
@@ -475,23 +550,87 @@ class Api:
 
         return self.jobs.start("fit", run).id
 
-    def bundle(self, budget: int | None = None) -> str:
-        """Build the bundle text. A budget lowers detail for this bundle only."""
+    def bundle(self, budget: int | None = None, split: bool | None = None, view: bool = False) -> str:
+        """Build the bundle. A budget lowers detail for this bundle only. With `split` (default: the
+        project's setting) the result is cut into parts of `cfg.budget` tokens instead. With `view`, the
+        job has its own kind, so showing the output never cancels a copy or save in progress."""
         pr = self._require()
         if budget is not None and (not isinstance(budget, int) or budget <= 0):
             raise ApiError("budget must be a positive number")
+        if split is not None and not isinstance(split, bool):
+            raise ApiError("split must be true or false")
+        use_split = pr.cfg.split if split is None else split
+        limit = pr.cfg.budget if use_split else 0
+        if use_split and not limit:
+            raise ApiError("choose a budget first; it becomes the size of each part")
 
         def run(job: Job):
-            entries = self._collect(pr, job)
-            info = None
-            if budget:
-                info = fit_budget(pr.root, entries, pr.cfg, budget, self._measure(pr),
-                                  resolver=pr.resolver(), cache=pr.cache)
-            text = render(pr.name, entries, __version__, info)
-            return {
-                "text": text, "tokens": estimate_tokens(text), "files": len(entries),
-                "budget": None if info is None else
-                {"target": info.target, "final_tokens": info.final_tokens, "met": info.met},
-            }
+            return self._bundle_result(pr, job, budget, limit)
 
-        return self.jobs.start("bundle", run).id
+        return self.jobs.start("output" if view else "bundle", run).id
+
+    def _build_parts(self, pr: Project, job: Job, budget: int | None, limit: int):
+        entries = self._collect(pr, job)
+        info = None
+        if budget:
+            info = fit_budget(pr.root, entries, pr.cfg, budget, self._measure(pr),
+                              resolver=pr.resolver(), cache=pr.cache)
+        return entries, info, split_bundle(pr.name, entries, __version__, limit, info)
+
+    def _bundle_result(self, pr: Project, job: Job, budget: int | None, limit: int) -> dict:
+        entries, info, parts = self._build_parts(pr, job, budget, limit)
+        return {
+            "parts": [{"index": p.index, "count": p.count, "tokens": p.tokens, "files": p.files, "text": p.text}
+                      for p in parts],
+            "tokens": sum(p.tokens for p in parts), "files": len(entries), "split": len(parts) > 1,
+            "budget": None if info is None else
+            {"target": info.target, "final_tokens": info.final_tokens, "met": info.met},
+        }
+
+    # --- saving to disk ---------------------------------------------------------------------------
+
+    def _writable_dir(self, directory: str) -> Path:
+        if not isinstance(directory, str) or not directory.strip():
+            raise ApiError("choose a folder to save into")
+        try:
+            p = Path(directory).expanduser().resolve()
+        except OSError as exc:
+            raise ApiError(f"cannot use that folder: {exc}") from None
+        if not p.is_dir():
+            raise ApiError("that folder does not exist")
+        self._check_allowed(p)
+        if not os.access(p, os.W_OK):
+            raise ApiError("ctxdump cannot write to that folder")
+        return p
+
+    def save(self, directory: str, name: str, overwrite: bool = False) -> str:
+        """Write the bundle to a folder on this computer. Several parts become several files.
+        Existing files are only replaced when `overwrite` is true."""
+        pr = self._require()
+        folder = self._writable_dir(directory)
+        fname = safe_filename(name)
+        limit = pr.cfg.budget if pr.cfg.split else 0
+        if pr.cfg.split and not limit:
+            raise ApiError("choose a budget first; it becomes the size of each part")
+
+        def run(job: Job):
+            _, _, parts = self._build_parts(pr, job, None, limit)
+            targets = [folder / part_name(fname, p.index, p.count) for p in parts]
+            clash = [t.name for t in targets if t.exists()]
+            if clash and not overwrite:
+                raise ApiError("already exists: " + ", ".join(clash), code="exists")
+            written = []
+            for part, target in zip(parts, targets):
+                data = part.text.encode("utf-8")
+                if overwrite:
+                    tmp = target.with_name(target.name + ".tmp")
+                    tmp.write_bytes(data)
+                    os.replace(tmp, target)
+                else:
+                    with open(target, "xb") as f:      # refuses to clobber anything that appeared meanwhile
+                        f.write(data)
+                written.append({"path": str(target), "bytes": len(data), "tokens": part.tokens})
+            self.set_prefs(save_dir=str(folder))
+            return {"dir": str(folder), "files": written}
+
+        return self.jobs.start("save", run).id

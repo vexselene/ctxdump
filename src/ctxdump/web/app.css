@@ -1,6 +1,7 @@
 /* ctxdump interface. No inline styles anywhere: the page's CSP forbids them. */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
+  --header-h: 44px;
   --bg: #f7f5f2;
   --panel: #fefdfb;
   --panel-2: #fcfaf8;
@@ -33,8 +34,8 @@
   --l4-bg: #e5e0da; --l4-fg: #7a7268; --l4-bd: #d8d2ca;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
+:root[data-theme="dark"] {
+  color-scheme: dark;
     --bg: #1b1a18;
     --panel: #232220;
     --panel-2: #201f1d;
@@ -63,7 +64,6 @@
     --l2-bg: #3a3326; --l2-fg: #d6bf8c; --l2-bd: #4a4130;
     --l3-bg: #2b3239; --l3-fg: #a4b8c8; --l3-bd: #3a444d;
     --l4-bg: #302d29; --l4-fg: #a39b90; --l4-bd: #3e3a35;
-  }
 }
 
 [hidden] { display: none !important; }
@@ -101,21 +101,21 @@ button { cursor: pointer; }
   width: clamp(320px, 38%, 520px); border-right: 1px solid var(--border-light);
   display: flex; flex-direction: column; min-height: 0;
 }
-.explorer-header {
-  display: flex; justify-content: space-between; padding: 10px 16px 6px; font-size: 11px;
-  text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: 500;
+.explorer-header, .preview-header {
+  display: flex; align-items: center; gap: 10px; height: var(--header-h); flex: none; padding: 0 16px;
   border-bottom: 1px solid var(--border-light);
 }
+.explorer-header {
+  justify-content: space-between; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em;
+  color: var(--text-muted); font-weight: 500;
+}
+.preview-header { font-size: 12px; color: var(--text-soft); min-width: 0; }
 .explorer-header .count { text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 11px; }
 .tree { flex: 1; overflow: auto; font-size: 13px; outline-offset: -2px; }
 .tree-spacer { position: relative; }
 .tree-window { position: absolute; left: 0; right: 0; }
 
 .preview { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
-.preview-header {
-  display: flex; align-items: center; gap: 10px; padding: 8px 20px; min-height: 44px;
-  border-bottom: 1px solid var(--border-light); font-size: 12px; color: var(--text-soft); flex-shrink: 0;
-}
 .preview-header .file-path { font-family: var(--mono); font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .preview-header .grow { flex: 1; }
 .preview-content {
@@ -276,3 +276,25 @@ textarea.copybox { width: 100%; height: 240px; background: var(--bg); border: 1p
 
 .badge.pinned { box-shadow: inset 0 0 0 1px var(--amber-deep); }
 .offscreen { position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
+
+/* ---- preview modes, parts, save card ---- */
+.seg { display: inline-flex; flex: none; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+.seg-btn { border: 0; background: var(--bg); color: var(--text-soft); padding: 3px 11px; font-size: 12px; }
+.seg-btn + .seg-btn { border-left: 1px solid var(--border); }
+.seg-btn.on { background: var(--accent-soft); color: var(--text); }
+.part-select { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; font-size: 12px; max-width: 46%; }
+.preview-content .line.tag { color: var(--text-muted); }
+.preview-content .line.head { font-weight: 600; color: var(--text); }
+.fit-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+.parts { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.part-row { display: flex; align-items: center; gap: 12px; border: 1px solid var(--border-light); border-radius: 8px; padding: 8px 12px; }
+.part-name { font-weight: 600; }
+.part-meta { flex: 1; color: var(--text-soft); font-size: 12px; }
+.save-grid { display: grid; grid-template-columns: 74px 1fr auto; gap: 8px 10px; align-items: center; }
+.save-grid label { color: var(--text-soft); font-size: 12px; }
+.save-grid input { min-width: 0; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font: 12.5px var(--mono); }
+.save-grid .wide { grid-column: 2 / 4; }
+.save-list { margin: 12px 0 2px; border: 1px solid var(--border-light); border-radius: 8px; max-height: 150px; overflow: auto; }
+.save-file { padding: 5px 12px; font: 12px var(--mono); color: var(--text-soft); display: flex; justify-content: space-between; gap: 12px; }
+.save-file + .save-file { border-top: 1px solid var(--border-light); }
+.hint { color: var(--text-muted); font-size: 12px; margin: 8px 0 0; }

@@ -261,8 +261,9 @@ def test_bundle_text_and_transient_budget(api, project):
     d = finish(api, api.bundle())
     assert d["status"] == "done"
     res = d["result"]
-    assert "## Directory tree" in res["text"] and 'path="src/a.py"' in res["text"]
-    assert res["tokens"] == estimate_tokens(res["text"]) and res["budget"] is None
+    text = res["parts"][0]["text"]
+    assert "## Directory tree" in text and 'path="src/a.py"' in text
+    assert res["tokens"] == estimate_tokens(text) and res["budget"] is None and not res["split"]
     small = finish(api, api.bundle(budget=res["tokens"] // 2))["result"]
     assert small["budget"]["met"] and small["tokens"] < res["tokens"]
     assert find(api.tree()["root"], "src/a.py")["badge"] == "light"     # selection unchanged
@@ -272,7 +273,7 @@ def test_bundle_matches_the_cli_rendering(api, project):
     from ctxdump.config import Config
     from ctxdump.core import build
     opened(api, project)
-    text = finish(api, api.bundle())["result"]["text"]
+    text = finish(api, api.bundle())["result"]["parts"][0]["text"]
     assert text == render("proj", build(project.resolve(), Config()), __version__)
 
 
@@ -296,3 +297,129 @@ def test_roots(tmp_path, project):
     assert locked.roots() == [{"name": "proj", "path": str(project.resolve())}]
     free = Api(state_dir=tmp_path / "s")
     assert free.roots()[0]["name"] == "Home" and len(free.roots()) >= 2
+
+# --- split into parts ---------------------------------------------------------------------------------
+
+def test_split_needs_a_budget_and_cuts_into_parts_that_fit(api, project):
+    opened(api, project)
+    api.set_settings(split=True)
+    with pytest.raises(ApiError, match="budget"):
+        api.bundle()
+    full = analyzed(api)["tokens"]
+    budget = max(400, full // 3)
+    api.set_settings(budget=budget)
+    res = finish(api, api.bundle())["result"]
+    assert res["split"] and len(res["parts"]) > 1
+    assert all(p["tokens"] <= budget for p in res["parts"])
+    assert [p["index"] for p in res["parts"]] == list(range(1, len(res["parts"]) + 1))
+    assert res["tokens"] == sum(p["tokens"] for p in res["parts"])
+    api.set_settings(budget=full * 2)                               # everything fits: one ordinary bundle
+    res = finish(api, api.bundle())["result"]
+    assert not res["split"] and len(res["parts"]) == 1
+    with pytest.raises(ApiError):
+        api.set_settings(split="yes")
+
+
+def test_tree_reports_how_many_parts_split_mode_would_make(api, project):
+    opened(api, project)
+    full = analyzed(api)["tokens"]
+    assert api.tree()["totals"]["parts"] is None and api.tree()["totals"]["split"] is False
+    api.set_settings(split=True, budget=max(400, full // 3))
+    t = api.tree()["totals"]
+    assert t["split"] and t["parts"] > 1
+
+
+def test_a_split_leaves_your_selection_alone(api, project):
+    opened(api, project)
+    full = analyzed(api)["tokens"]
+    api.set_settings(split=True, budget=max(400, full // 3))
+    finish(api, api.bundle())
+    assert find(api.tree()["root"], "src/a.py")["badge"] == "light"      # nothing was trimmed
+
+
+# --- saving -------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def out_dir(tmp_path):
+    d = tmp_path / "saved"
+    d.mkdir()
+    return d
+
+
+def test_save_writes_the_bundle_and_remembers_the_folder(api, project, out_dir, tmp_path):
+    opened(api, project)
+    job = finish(api, api.save(str(out_dir), "proj.ctxdump.md"))
+    assert job["status"] == "done"
+    files = job["result"]["files"]
+    assert [f["path"] for f in files] == [str(out_dir.resolve() / "proj.ctxdump.md")]
+    text = (out_dir / "proj.ctxdump.md").read_text(encoding="utf-8")
+    assert text == finish(api, api.bundle())["result"]["parts"][0]["text"]
+    assert Api(state_dir=tmp_path / "state").prefs()["save_dir"] == str(out_dir.resolve())
+
+
+def test_save_will_not_overwrite_unless_asked(api, project, out_dir):
+    opened(api, project)
+    finish(api, api.save(str(out_dir), "b.md"))
+    (out_dir / "b.md").write_text("precious")
+    d = finish(api, api.save(str(out_dir), "b.md"))
+    assert d["status"] == "error" and d["error_code"] == "exists" and "b.md" in d["error"]
+    assert (out_dir / "b.md").read_text() == "precious"
+    d = finish(api, api.save(str(out_dir), "b.md", overwrite=True))
+    assert d["status"] == "done" and "## Directory tree" in (out_dir / "b.md").read_text(encoding="utf-8")
+    assert not list(out_dir.glob("*.tmp"))
+
+
+def test_save_writes_one_file_per_part(api, project, out_dir):
+    opened(api, project)
+    full = analyzed(api)["tokens"]
+    api.set_settings(split=True, budget=max(400, full // 3))
+    d = finish(api, api.save(str(out_dir), "p.ctxdump.md"))
+    names = sorted(Path(f["path"]).name for f in d["result"]["files"])
+    n = len(names)
+    assert n > 1 and names == sorted(f"p.ctxdump.part-{i}-of-{n}.md" for i in range(1, n + 1))
+    assert sorted(p.name for p in out_dir.iterdir()) == names
+
+
+@pytest.mark.parametrize("bad", ["", "   ", "a/b.md", "..\\x.md", "con", "NUL.txt", "a:b.md", "x?.md", "dots..", "tab\there.md", "x" * 200])
+def test_save_rejects_unsafe_file_names(api, project, out_dir, bad):
+    opened(api, project)
+    with pytest.raises(ApiError):
+        api.save(str(out_dir), bad)
+    assert not list(out_dir.iterdir())
+
+
+def test_save_needs_a_real_writable_folder_inside_the_allowed_root(tmp_path, project):
+    locked = Api(allow_root=project, state_dir=tmp_path / "s")
+    opened(locked, project)
+    with pytest.raises(ApiError, match="outside"):
+        locked.save(str(tmp_path), "x.md")
+    with pytest.raises(ApiError, match="does not exist"):
+        locked.save(str(project / "nope"), "x.md")
+    with pytest.raises(ApiError, match="choose a folder"):
+        locked.save("", "x.md")
+    assert finish(locked, locked.save(str(project), "inside.md"))["status"] == "done"
+
+
+def test_saving_needs_a_budget_when_splitting(api, project, out_dir):
+    opened(api, project)
+    api.set_settings(split=True)
+    with pytest.raises(ApiError, match="budget"):
+        api.save(str(out_dir), "x.md")
+
+
+# --- preferences ------------------------------------------------------------------------------------------------
+
+def test_preferences_persist_and_are_validated(api, tmp_path):
+    assert api.prefs()["theme"] == "system"
+    assert api.set_prefs(theme="dark")["theme"] == "dark"
+    assert Api(state_dir=tmp_path / "state").prefs()["theme"] == "dark"
+    for bad in ({"theme": "pink"}, {"save_dir": 5}, {"nope": 1}):
+        with pytest.raises(ApiError):
+            api.set_prefs(**bad)
+    assert api.prefs()["theme"] == "dark"
+
+
+def test_the_default_save_folder_is_a_real_folder(api):
+    assert Path(api.prefs()["save_dir"]).is_dir()
+    api.set_prefs(save_dir="/definitely/not/a/folder")
+    assert Path(api.prefs()["save_dir"]).is_dir()              # falls back instead of returning a dead path
