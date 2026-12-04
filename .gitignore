@@ -11,6 +11,7 @@ dist/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.build-venv/
 
 # Generated bundles (ctxdump's default output name)
 *.ctxdump.md
@@ -20,4 +21,4 @@ dist/
 .idea/
 .DS_Store
 Thumbs.db
-docs/DEVLOG.md
+docs/

@@ -568,7 +568,8 @@ def run_gui(
     if srv.lan:
         print("Warning: this link is reachable from other devices on your network, over plain HTTP.",
               file=sys.stderr)
-    print("Press Ctrl+C to stop.", file=sys.stderr)
+    print("Close this window to stop ctxdump." if getattr(sys, "frozen", False) else "Press Ctrl+C to stop.",
+          file=sys.stderr)
     if open_browser:
         webbrowser.open(url)
     try:
