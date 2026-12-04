@@ -142,7 +142,7 @@ def _optional_bool(args: dict, key: str):
     return v
 
 
-def _pick(app: "GuiServer", args: dict, client: str):
+def _pick(app: "GuiServer", w: Api, args: dict, client: str):
     if app.picker is None:
         raise HttpError(501, "no folder dialog is available here; type a path or use the folder browser")
     if not is_loopback_addr(client):
@@ -158,41 +158,49 @@ def _pick(app: "GuiServer", args: dict, client: str):
             raise ApiError(str(exc)) from None
         return {"path": path, "cancelled": path is None}
 
-    return {"job": app.api.jobs.start("pick", run).id}
+    return {"job": w.jobs.start("pick", run).id}
 
-def _save(app: "GuiServer", args: dict, client: str):
+
+def _save(app: "GuiServer", w: Api, args: dict, client: str):
     if not is_loopback_addr(client):
         raise HttpError(403, "saving to disk is only available on the computer running ctxdump; use Download instead")
-    return {"job": app.api.save(_str(args, "dir"), _str(args, "name"), bool(_optional_bool(args, "overwrite")))}
+    return {"job": w.save(_str(args, "dir"), _str(args, "name"), bool(_optional_bool(args, "overwrite")))}
 
-# (method, route) -> function(app, args, client_ip)
+
+def _new_link(app: "GuiServer", w: Api, args: dict, client: str):
+    duplicate = args.get("duplicate", False)
+    if not isinstance(duplicate, bool):
+        raise ApiError("bad field: duplicate")
+    return {"code": app.mint_code(fork_from=w if duplicate else None)}
+
+
+# (method, route) -> function(app, workspace, args, client_ip). Each browser tab has its own workspace.
 ROUTES: dict[tuple[str, str], Callable] = {
-    ("GET", "state"): lambda a, x, c: a.api.state(),
-    ("GET", "capabilities"): lambda a, x, c: a.capabilities(c),
-    ("GET", "tree"): lambda a, x, c: a.api.tree(),
-    ("GET", "roots"): lambda a, x, c: a.api.roots(),
-    ("GET", "list_dir"): lambda a, x, c: a.api.list_dir(x.get("path") or None),
-    ("GET", "preview"): lambda a, x, c: a.api.preview(_str(x, "path")),
-    ("GET", "job"): lambda a, x, c: a.api.job(_str(x, "id")),
-    ("POST", "open"): lambda a, x, c: {"job": a.api.open_project(_str(x, "path"))},
-    ("POST", "set_checked"): lambda a, x, c: a.api.set_checked(_str(x, "path"), _bool(x, "checked")),
-    ("POST", "set_level"): lambda a, x, c: a.api.set_level(_str(x, "path"), x.get("level")),
-    ("POST", "set_hidden"): lambda a, x, c: a.api.set_hidden(_str(x, "path"), _optional_bool(x, "hidden")),
-    ("POST", "reset"): lambda a, x, c: a.api.reset(),
-    ("POST", "clear_fit"): lambda a, x, c: a.api.clear_fit(),
-    ("POST", "settings"): lambda a, x, c: a.api.set_settings(**x),
-    ("POST", "analyze"): lambda a, x, c: {"job": a.api.analyze()},
-    ("POST", "fit"): lambda a, x, c: {"job": a.api.fit(x.get("target"))},
-    ("POST", "bundle"): lambda a, x, c: {"job": a.api.bundle(x.get("budget"), x.get("split"), bool(x.get("view")))},
-    ("GET", "prefs"): lambda a, x, c: a.api.prefs(),
-    ("POST", "prefs"): lambda a, x, c: a.api.set_prefs(**x),
+    ("GET", "state"): lambda a, w, x, c: w.state(),
+    ("GET", "capabilities"): lambda a, w, x, c: a.capabilities(c),
+    ("GET", "tree"): lambda a, w, x, c: w.tree(),
+    ("GET", "roots"): lambda a, w, x, c: w.roots(),
+    ("GET", "list_dir"): lambda a, w, x, c: w.list_dir(x.get("path") or None),
+    ("GET", "preview"): lambda a, w, x, c: w.preview(_str(x, "path")),
+    ("GET", "job"): lambda a, w, x, c: w.job(_str(x, "id")),
+    ("GET", "prefs"): lambda a, w, x, c: w.prefs(),
+    ("POST", "prefs"): lambda a, w, x, c: w.set_prefs(**x),
+    ("POST", "open"): lambda a, w, x, c: {"job": w.open_project(_str(x, "path"))},
+    ("POST", "set_checked"): lambda a, w, x, c: w.set_checked(_str(x, "path"), _bool(x, "checked")),
+    ("POST", "set_level"): lambda a, w, x, c: w.set_level(_str(x, "path"), x.get("level")),
+    ("POST", "set_hidden"): lambda a, w, x, c: w.set_hidden(_str(x, "path"), _optional_bool(x, "hidden")),
+    ("POST", "reset"): lambda a, w, x, c: w.reset(),
+    ("POST", "clear_fit"): lambda a, w, x, c: w.clear_fit(),
+    ("POST", "settings"): lambda a, w, x, c: w.set_settings(**x),
+    ("POST", "analyze"): lambda a, w, x, c: {"job": w.analyze()},
+    ("POST", "fit"): lambda a, w, x, c: {"job": w.fit(x.get("target"))},
+    ("POST", "bundle"): lambda a, w, x, c: {"job": w.bundle(x.get("budget"), x.get("split"), bool(x.get("view")))},
     ("POST", "save"): _save,
-    ("POST", "cancel"): lambda a, x, c: a.api.cancel(_str(x, "id")),
+    ("POST", "cancel"): lambda a, w, x, c: w.cancel(_str(x, "id")),
     ("POST", "pick_folder"): _pick,
-    ("POST", "new_link"): lambda a, x, c: {"code": a.mint_code()},
-    ("POST", "quit"): lambda a, x, c: a.request_quit(),
+    ("POST", "new_link"): _new_link,
+    ("POST", "quit"): lambda a, w, x, c: a.request_quit(),
 }
-
 
 # --- the server ---------------------------------------------------------------------------------
 
@@ -228,8 +236,9 @@ class GuiServer:
         self.picker = picker if picker is not None else (picker_mod.pick_folder if picker_mod.available() else None)
         self.own_names = frozenset({socket.gethostname().lower()}) if self.lan else frozenset()
         self.last_activity = time.monotonic()
-        self._tokens: list[str] = []
-        self._codes: dict[str, float] = {}
+        self._sessions: dict[str, Api] = {}        # token -> that tab's workspace
+        self._root_taken = False                   # the first tab gets the project opened at launch
+        self._codes: dict[str, tuple[float, Api | None]] = {}
         self._code_failures = 0
         self._failures: deque[float] = deque()
         self._locked_until = 0.0
@@ -270,19 +279,21 @@ class GuiServer:
 
     # -- login --
 
-    def mint_code(self, ttl: float | None = None) -> str:
+    def mint_code(self, ttl: float | None = None, fork_from: Api | None = None) -> str:
+        """A one-time sign-in code. The tab that redeems it gets a new workspace: blank, or a copy of
+        `fork_from`'s project."""
         code = secrets.token_urlsafe(16)
         with self._lock:
             now = time.monotonic()
-            self._codes = {c: t for c, t in self._codes.items() if t > now}
-            self._codes[code] = now + (self.code_ttl if ttl is None else ttl)
+            self._codes = {c: v for c, v in self._codes.items() if v[0] > now}
+            self._codes[code] = (now + (self.code_ttl if ttl is None else ttl), fork_from)
         return code
 
     def exchange(self, code: str) -> str | None:
         """Trade a one-time code for a session token."""
         with self._lock:
             now = time.monotonic()
-            self._codes = {c: t for c, t in self._codes.items() if t > now}
+            self._codes = {c: v for c, v in self._codes.items() if v[0] > now}
             if self._code_failures >= CODE_FAILURES_BEFORE_BURN:
                 return None
             match = next((c for c in self._codes if hmac.compare_digest(c, code)), None)
@@ -291,20 +302,33 @@ class GuiServer:
                 if self._code_failures >= CODE_FAILURES_BEFORE_BURN:
                     self._codes.clear()          # too many guesses: nothing is valid any more
                 return None
-            del self._codes[match]
+            _, source = self._codes.pop(match)
+            if source is not None:
+                workspace = source.new_tab(duplicate=True)
+            elif not self._root_taken:
+                workspace, self._root_taken = self.api, True
+            else:
+                workspace = self.api.new_tab()
             token = secrets.token_urlsafe(32)
-            self._tokens = (self._tokens + [token])[-MAX_SESSIONS:]
+            self._sessions[token] = workspace
+            while len(self._sessions) > MAX_SESSIONS:
+                oldest_token = next(iter(self._sessions))
+                oldest = self._sessions.pop(oldest_token)
+                if oldest is not self.api:
+                    oldest.close()
             self.last_activity = time.monotonic()
             return token
 
-    def check_token(self, token: str) -> bool:
+    def workspace_for(self, token: str) -> Api | None:
+        """The workspace that belongs to a session token, or None."""
         with self._lock:
-            ok = False
-            for t in self._tokens:               # compare against all, so timing reveals nothing
-                ok = hmac.compare_digest(t, token) or ok
-            if ok:
+            found = None
+            for t, workspace in self._sessions.items():   # compare against all, so timing reveals nothing
+                if hmac.compare_digest(t, token):
+                    found = workspace
+            if found is not None:
                 self.last_activity = time.monotonic()
-            return ok
+            return found
 
     def note_failure(self) -> None:
         with self._lock:
@@ -462,9 +486,9 @@ def _make_handler(app: GuiServer):
                 raise HttpError(400, "expected a JSON object")
             return body
 
-        def _authorized(self) -> bool:
+        def _workspace(self) -> Api | None:
             header = self.headers.get("Authorization", "")
-            return header.startswith("Bearer ") and app.check_token(header[7:])
+            return app.workspace_for(header[7:]) if header.startswith("Bearer ") else None
 
         def _api(self, method: str, parts) -> None:
             route = parts.path[len("/api/"):] if parts.path != "/api" else ""
@@ -493,14 +517,15 @@ def _make_handler(app: GuiServer):
             wait = app.locked_for()
             if wait:
                 raise HttpError(429, "too many attempts", {"Retry-After": str(int(wait) + 1)})
-            if not self._authorized():
+            workspace = self._workspace()
+            if workspace is None:
                 app.note_failure()
                 raise HttpError(401, "not signed in")
             fn = ROUTES.get((method, route))
             if fn is None:
                 raise HttpError(404, "unknown endpoint")
             try:
-                result = fn(app, args, self.client_address[0])
+                result = fn(app, workspace, args, self.client_address[0])
             except ApiError as exc:
                 raise HttpError(400, str(exc), code=exc.code) from None
             self._json(200, result)

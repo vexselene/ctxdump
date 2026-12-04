@@ -96,6 +96,7 @@ function openThemeMenu(anchor) {
 
 function renderTop() {
   const st = S.state;
+  document.title = st.open ? `${st.name} · ctxdump` : "ctxdump"; // tells tabs apart
   $("folder-path").textContent = st.open ? st.root : "Open a folder…";
   const recent = (st.recent || []).filter((p) => p !== st.root).slice(0, 3);
   $("recent").replaceChildren(...recent.map((p) =>
@@ -889,16 +890,19 @@ function openSettings() {
     h("label", { class: "field" }, h("span", {}, "Include other file types"), other),
     h("div", { class: "menu-sep" }),
     h("div", { class: "field" },
-      h("button", { class: "btn btn-secondary small", type: "button", onclick: newWindow }, "New window"),
-      h("button", { class: "btn btn-secondary small", type: "button", onclick: quit }, "Quit ctxdump")),
+      h("button", { class: "btn btn-secondary small", type: "button", title: "Open this project in a new tab that you can change independently", onclick: () => newWindow(true) }, "Duplicate tab"),
+      h("button", { class: "btn btn-secondary small", type: "button", title: "Open a new tab with no project, to work on something else", onclick: () => newWindow(false) }, "New blank tab")),
+    h("div", { class: "field" },
+      h("span", { class: "hint" }, "Each tab has its own project and choices."),
+      h("button", { class: "btn btn-secondary small", type: "button", title: "Stops ctxdump, and with it every tab", onclick: quit }, "Quit (all tabs)")),
   ];
   openPopover($("settings-btn"), content, "settings");
 }
 
-async function newWindow() {
+async function newWindow(duplicate) {
   closePopover();
   try {
-    const { code } = await post("/api/new_link");
+    const { code } = await post("/api/new_link", { duplicate });
     window.open(`${location.origin}/#code=${code}`, "_blank", "noopener");
   } catch (e) {
     fail(e);
@@ -908,7 +912,7 @@ async function newWindow() {
 async function quit() {
   closePopover();
   try { await post("/api/quit"); } catch { /* it is stopping */ }
-  showOverlay("ctxdump has stopped", "You can close this tab. Run ctxdump again to come back.");
+  showOverlay("ctxdump has stopped", "Every tab has stopped. You can close them. Run ctxdump again to come back.");
 }
 
 // --- choosing a folder ------------------------------------------------------------------------------------------------------

@@ -43,30 +43,54 @@ async function request(method, path, body) {
 export const get = (path, params) => request("GET", path + query(params));
 export const post = (path, body) => request("POST", path, body);
 
+// Trade a one-time code for this tab's own session token.
+async function exchangeCode(code) {
+  let r;
+  try {
+    r = await fetch("/api/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    });
+  } catch {
+    throw new ApiError("Could not reach ctxdump. It may have stopped.", 0);
+  }
+  if (!r.ok) {
+    throw new ApiError("This link has expired or was already used. Start ctxdump again, or use \"Duplicate tab\" or \"New blank tab\" in Settings from a tab that is already open.", 401);
+  }
+  sessionStorage.setItem(KEY, (await r.json()).token);
+}
+
+// Each browser tab must own its session, because a session is a workspace (its own project and choices).
+// A browser's "Duplicate tab" copies sessionStorage, so two live tabs could end up sharing one. A lock
+// that lives exactly as long as the tab tells them apart; the later tab asks for a workspace of its own.
+async function ownSession() {
+  if (!navigator.locks) return; // older browsers, or an insecure address: nothing to check with
+  const name = "ctxdump-" + sessionStorage.getItem(KEY).slice(0, 24);
+  const free = await new Promise((resolve) => {
+    navigator.locks.request(name, { ifAvailable: true }, (lock) => {
+      resolve(!!lock);
+      return lock ? new Promise(() => {}) : undefined; // held until this tab closes
+    });
+  });
+  if (free) return;
+  const { code } = await post("/api/new_link", { duplicate: true });
+  await exchangeCode(code);
+  await ownSession();
+}
+
 // The sign-in link carries a one-time code in the fragment. Trade it for a session token and
 // remove it from the address bar straight away.
 export async function signIn() {
   const m = /code=([A-Za-z0-9_-]+)/.exec(location.hash);
   if (m) {
     history.replaceState(null, "", location.pathname + location.search);
-    let r;
-    try {
-      r = await fetch("/api/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: m[1] }),
-      });
-    } catch {
-      throw new ApiError("Could not reach ctxdump. It may have stopped.", 0);
-    }
-    if (!r.ok) {
-      throw new ApiError("This link has expired or was already used. Start ctxdump again, or use \"New window\" in Settings from a tab that is already open.", 401);
-    }
-    sessionStorage.setItem(KEY, (await r.json()).token);
+    await exchangeCode(m[1]);
   }
   if (!sessionStorage.getItem(KEY)) {
     throw new ApiError("Not signed in. Start ctxdump with --gui and open the link it prints.", 401);
   }
+  await ownSession();
 }
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

@@ -97,6 +97,12 @@ class Jobs:
         with self._lock:
             return self._jobs.get(job_id)
 
+    def cancel_all(self) -> None:
+        with self._lock:
+            for job in self._jobs.values():
+                if job.status == "running":
+                    job._cancel.set()
+
     def cancel(self, job_id: str) -> bool:
         job = self.get(job_id)
         if job is None or job.status != "running":

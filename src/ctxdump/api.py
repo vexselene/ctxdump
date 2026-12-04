@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
@@ -93,6 +94,16 @@ class Project:
     def name(self) -> str:
         return self.root.name or "project"
 
+    def fork(self) -> "Project":
+        """An independent copy: same folder and scan, its own settings and choices. The cache is shared,
+        since its entries are keyed by file signature and settings and so are valid for both."""
+        return Project(
+            self.root, copy.deepcopy(self.cfg), self.infos,
+            user=Selection.from_dict(self.user.to_dict()),
+            auto=Selection.from_dict(self.auto.to_dict()),
+            cache=self.cache,
+        )
+
     def resolver(self):
         """Config rules, then the automatic fit, then the person's own choices on top."""
         return self.user.resolver(self.cfg, base=self.auto.resolver(self.cfg))
@@ -129,6 +140,24 @@ class Api:
         self.jobs = Jobs()
         self._project: Project | None = None
         self._lock = threading.RLock()
+
+    # --- tabs ----------------------------------------------------------------------------
+
+    def new_tab(self, duplicate: bool = False) -> "Api":
+        """A separate workspace for another browser tab. It shares only what lives on disk (preferences,
+        recent folders) and the allowed folder; the project, choices and jobs are its own.
+        With `duplicate`, it starts from a copy of this one's project."""
+        child = Api(allow_root=self.allow_root, state_dir=self.state_dir)
+        if duplicate:
+            with self._lock:
+                pr = self._project
+            if pr is not None:
+                child._project = pr.fork()
+        return child
+
+    def close(self) -> None:
+        """Stop whatever this workspace is still doing."""
+        self.jobs.cancel_all()
 
     # --- guards ------------------------------------------------------------------------
 

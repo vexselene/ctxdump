@@ -300,7 +300,7 @@ def test_user_errors_are_400_with_a_message_and_unknown_routes_404(srv, project)
 def test_internal_errors_do_not_leak_details(srv, monkeypatch, capsys):
     token = login(srv)
 
-    def boom(app, args, client):
+    def boom(app, workspace, args, client):
         raise RuntimeError("secret detail /home/me/key")
 
     monkeypatch.setitem(srvmod.ROUTES, ("GET", "state"), boom)
@@ -345,7 +345,7 @@ def test_folder_dialog_is_unavailable_without_a_picker_or_for_remote_clients(tmp
     s2 = make_server(tmp_path, web, picker=lambda i, stop: "/x")
     try:
         with pytest.raises(HttpError) as exc:
-            srvmod._pick(s2, {}, "192.168.1.50")
+            srvmod._pick(s2, s2.api, {}, "192.168.1.50")
         assert exc.value.status == 403
         assert s2.capabilities("192.168.1.50")["native_picker"] is False
         assert s2.capabilities("127.0.0.1")["native_picker"] is True
@@ -431,7 +431,7 @@ def test_saving_to_disk_is_refused_for_remote_clients(tmp_path, web):
     s = make_server(tmp_path, web)
     try:
         with pytest.raises(HttpError) as exc:
-            srvmod._save(s, {"dir": str(tmp_path), "name": "x.md"}, "192.168.1.9")
+            srvmod._save(s, s.api, {"dir": str(tmp_path), "name": "x.md"}, "192.168.1.9")
         assert exc.value.status == 403
         assert s.capabilities("192.168.1.9")["server_save"] is False
     finally:
@@ -446,3 +446,76 @@ def test_split_bundle_over_http(srv, project):
     assert call(srv, "POST", "/api/settings", body={"budget": 100}, token=token)[0] == 200
     res = wait_job(srv, token, call(srv, "POST", "/api/bundle", body={}, token=token)[2]["job"])["result"]
     assert res["split"] and len(res["parts"]) > 1
+
+# --- independent tabs --------------------------------------------------------------------------------------
+
+def tab_login(srv, token_for_fork=None):
+    """Sign a new 'tab' in: a blank one, or a copy of the tab that owns token_for_fork."""
+    if token_for_fork:
+        code = call(srv, "POST", "/api/new_link", body={"duplicate": True}, token=token_for_fork)[2]["code"]
+    else:
+        code = srv.mint_code()
+    status, _, body = call(srv, "POST", "/api/session", body={"code": code})
+    assert status == 200
+    return body["token"]
+
+
+def test_each_tab_has_its_own_project(srv, project, tmp_path):
+    other = tmp_path / "other"
+    (other / "pkg").mkdir(parents=True)
+    (other / "pkg" / "z.py").write_text("x = 1\n")
+    one = login(srv)
+    two = tab_login(srv)
+    wait_job(srv, one, call(srv, "POST", "/api/open", body={"path": str(project)}, token=one)[2]["job"])
+    assert call(srv, "GET", "/api/state", token=one)[2]["open"] is True
+    assert call(srv, "GET", "/api/state", token=two)[2]["open"] is False       # the second tab is untouched
+    wait_job(srv, two, call(srv, "POST", "/api/open", body={"path": str(other)}, token=two)[2]["job"])
+    assert call(srv, "GET", "/api/state", token=one)[2]["name"] == "proj"
+    assert call(srv, "GET", "/api/state", token=two)[2]["name"] == "other"
+
+
+def test_the_tab_opened_at_launch_gets_the_launch_project_and_later_ones_do_not(tmp_path, web, project):
+    api = Api(state_dir=tmp_path / "state")
+    assert api.jobs.get(api.open_project(str(project))).wait(10)
+    s = GuiServer(api, web_dir=web, idle_timeout=0)
+    s.start()
+    try:
+        first, second = login(s), login(s)
+        assert call(s, "GET", "/api/state", token=first)[2]["open"] is True
+        assert call(s, "GET", "/api/state", token=second)[2]["open"] is False
+    finally:
+        s.shutdown()
+
+
+def test_a_duplicated_tab_is_a_copy_that_then_diverges(srv, project):
+    one = login(srv)
+    wait_job(srv, one, call(srv, "POST", "/api/open", body={"path": str(project)}, token=one)[2]["job"])
+    call(srv, "POST", "/api/set_checked", body={"path": "src", "checked": False}, token=one)
+    two = tab_login(srv, token_for_fork=one)
+    src = lambda tok: next(c for c in call(srv, "GET", "/api/tree", token=tok)[2]["root"]["children"] if c["name"] == "src")
+    assert src(two)["checked"] is False                                       # copied the choice
+    call(srv, "POST", "/api/set_checked", body={"path": "src", "checked": True}, token=two)
+    assert src(one)["checked"] is False and src(two)["checked"] is True        # then diverged
+    assert call(srv, "POST", "/api/new_link", body={"duplicate": "yes"}, token=one)[0] == 400
+
+
+def test_jobs_belong_to_the_tab_that_started_them(srv, project):
+    one, two = login(srv), tab_login(srv)
+    wait_job(srv, one, call(srv, "POST", "/api/open", body={"path": str(project)}, token=one)[2]["job"])
+    job = call(srv, "POST", "/api/analyze", body={}, token=one)[2]["job"]
+    assert call(srv, "GET", f"/api/job?id={job}", token=two)[0] == 400         # unknown to the other tab
+    assert call(srv, "POST", "/api/cancel", body={"id": job}, token=two)[2] == {"cancelled": False}
+    assert wait_job(srv, one, job)["status"] == "done"
+
+
+def test_preferences_are_shared_between_tabs_but_nothing_else(srv):
+    one, two = login(srv), tab_login(srv)
+    call(srv, "POST", "/api/prefs", body={"theme": "dark"}, token=one)
+    assert call(srv, "GET", "/api/prefs", token=two)[2]["theme"] == "dark"
+
+
+def test_dropping_the_oldest_session_stops_its_work(srv):
+    first = login(srv)
+    for _ in range(srvmod.MAX_SESSIONS):
+        login(srv)
+    assert call(srv, "GET", "/api/state", token=first)[0] == 401
