@@ -1,10 +1,10 @@
 ; Inno Setup script. Built by packaging\build_windows.ps1 after the PyInstaller step.
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "1.0.0"
 #endif
 
 [Setup]
-AppId={{B3F6C2D0-4E7A-4B7E-9C1D-5A2E8F0C9D11}
+AppId={{A6B87C80-A25D-4F57-90E2-146AFC2B25F7}
 AppName=ctxdump
 AppVersion={#AppVersion}
 AppPublisher=ctxdump
@@ -19,6 +19,7 @@ SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\ctxdump.exe
 ArchitecturesInstallIn64BitMode=x64compatible
+LicenseFile=..\LICENSE
 
 [Tasks]
 Name: "folderverb"; Description: "Add ""Open with ctxdump"" to the folder right-click menu"; GroupDescription: "Explorer:"

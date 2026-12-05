@@ -17,6 +17,13 @@ $version = (& $py -c "import ctxdump; print(ctxdump.__version__)").Trim()
 & $py -m PyInstaller packaging\ctxdump.spec --noconfirm --clean --distpath dist --workpath build\pyinstaller
 Check "PyInstaller"
 
+# Ship the license texts with the app.
+Copy-Item LICENSE, THIRD_PARTY_NOTICES.md dist\ctxdump\
+& $py -m pip install pip-licenses; Check "installing pip-licenses"
+$deps = (& $py -c "import re; from importlib.metadata import requires; print(' '.join(re.split(r'[<>=!~; ]', r)[0] for r in requires('ctxdump')))").Trim().Split(' ')
+& $py -m piplicenses --from=mixed --with-license-file --no-license-path --format=plain-vertical --packages @deps --output-file dist\ctxdump\THIRD_PARTY_LICENSES.txt
+Check "collecting dependency licenses"
+
 # Smoke test: one file per supported language. A grammar missing from the package would be reported.
 $smoke = Join-Path $env:TEMP "ctxdump-smoke"
 if (Test-Path $smoke) { Remove-Item $smoke -Recurse -Force }

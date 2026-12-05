@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "ctxdump"
-version = "0.1.0"
+version = "1.0.0"
 description = "Serialize a project for LLMs with adjustable detail levels."
 requires-python = ">=3.11"
 dependencies = [
@@ -22,6 +22,8 @@ dependencies = [
   "tree-sitter-cpp>=0.23",
   "pathspec>=0.12",
 ]
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 
 [project.scripts]
 ctxdump = "ctxdump.cli:main"
