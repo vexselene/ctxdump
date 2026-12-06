@@ -63,14 +63,16 @@ function showApp(on) {
 
 // --- theme -------------------------------------------------------------------------------------------
 
-const THEME_LABEL = { system: "Auto", light: "Light", dark: "Dark" };
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+const isDark = () => document.documentElement.getAttribute("data-theme") === "dark";
 
 function applyTheme(pref) {
   const dark = pref === "dark" || (pref !== "light" && systemDark.matches);
   document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
   try { window.localStorage.setItem("ctxdump-theme", pref); } catch { /* storage may be blocked */ }
-  $("theme-btn").textContent = `◐ ${THEME_LABEL[pref] || "Auto"}`;
+  const btn = $("theme-btn");
+  btn.setAttribute("aria-pressed", String(dark));
+  btn.title = dark ? "Switch to the light theme" : "Switch to the dark theme";
 }
 systemDark.addEventListener("change", () => { if (S.prefs.theme === "system") applyTheme("system"); });
 
@@ -84,13 +86,7 @@ async function setTheme(pref) {
   }
 }
 
-function openThemeMenu(anchor) {
-  openMenu(anchor, ["system", "light", "dark"].map((v) => ({
-    label: { system: "Follow my system", light: "Light", dark: "Dark" }[v],
-    checked: S.prefs.theme === v,
-    onSelect: () => setTheme(v),
-  })));
-}
+const toggleTheme = () => setTheme(isDark() ? "light" : "dark");
 
 // --- top bar and welcome ------------------------------------------------------------------------
 
@@ -882,19 +878,40 @@ function openSettings() {
   docs.checked = s.include_docs;
   const other = h("input", { type: "checkbox", onchange: () => saveSettings({ include_other: other.checked }) });
   other.checked = s.include_other;
-
+  const follow = h("input", {
+    type: "checkbox",
+    onchange: () => setTheme(follow.checked ? "system" : (isDark() ? "dark" : "light")),
+  });
+  follow.checked = S.prefs.theme === "system";
+  const quitList = h("div", { class: "quit-list", hidden: true }, [
+    ["Close this tab", closeThisTab],
+    ["Close other tabs", closeOtherTabs],
+    ["Close all tabs (stops ctxdump)", closeAllTabs],
+  ].map(([label, action]) => h("button", {
+    class: "menu-item", type: "button", role: "menuitem",
+    onclick: () => { closePopover(); action(); },
+  }, label)));
+  const quitBtn = h("button", {
+    class: "btn btn-secondary small", type: "button", "aria-haspopup": "menu", "aria-expanded": "false",
+    title: "Close this tab, the other tabs, or everything",
+    onclick: () => {
+      quitList.hidden = !quitList.hidden;
+      quitBtn.setAttribute("aria-expanded", String(!quitList.hidden));
+      quitBtn.textContent = quitList.hidden ? "Quit ▾" : "Quit ▴";
+    },
+  }, "Quit ▾");
   const content = [
     h("div", { class: "field" }, h("span", {}, "Default detail"), level),
     h("div", { class: "field" }, h("span", {}, "Light keeps bodies up to (lines)"), lines),
     h("label", { class: "field" }, h("span", {}, "Include docs in full"), docs),
     h("label", { class: "field" }, h("span", {}, "Include other file types"), other),
+    h("label", { class: "field" }, h("span", {}, "Match my system theme"), follow),
     h("div", { class: "menu-sep" }),
     h("div", { class: "field" },
       h("button", { class: "btn btn-secondary small", type: "button", title: "Open this project in a new tab that you can change independently", onclick: () => newWindow(true) }, "Duplicate tab"),
       h("button", { class: "btn btn-secondary small", type: "button", title: "Open a new tab with no project, to work on something else", onclick: () => newWindow(false) }, "New blank tab")),
-    h("div", { class: "field" },
-      h("span", { class: "hint" }, "Each tab has its own project and choices."),
-      h("button", { class: "btn btn-secondary small", type: "button", title: "Stops ctxdump, and with it every tab", onclick: quit }, "Quit (all tabs)")),
+    h("div", { class: "field" }, h("span", { class: "hint" }, "Each tab has its own project and choices."), quitBtn),
+    quitList,
   ];
   openPopover($("settings-btn"), content, "settings");
 }
@@ -909,10 +926,44 @@ async function newWindow(duplicate) {
   }
 }
 
-async function quit() {
-  closePopover();
+let closing = false;
+let heartbeat = null;
+
+async function closeThisTab() {
+  let stopping = false;
+  try {
+    ({ stopping } = await post("/api/close_tab"));
+  } catch { /* the session may already be gone */ }
+  closing = true;
+  clearInterval(heartbeat);
+  window.close(); // only works for tabs that ctxdump opened itself; otherwise the message below stays
+  showOverlay("This tab is closed", stopping
+    ? "That was the last tab, so ctxdump has stopped. You can close this tab."
+    : "You can close this tab.");
+}
+
+async function closeOtherTabs() {
+  try {
+    const { closed } = await post("/api/close_others");
+    toast(closed ? `Closed ${closed} other tab${closed === 1 ? "" : "s"}.` : "There are no other tabs.", closed ? "ok" : "info");
+  } catch (e) {
+    fail(e);
+  }
+}
+
+async function closeAllTabs() {
   try { await post("/api/quit"); } catch { /* it is stopping */ }
+  closing = true;
+  clearInterval(heartbeat);
   showOverlay("ctxdump has stopped", "Every tab has stopped. You can close them. Run ctxdump again to come back.");
+}
+
+// A visible tab checks in now and then, so one that was closed from another tab (or whose server stopped)
+// finds out promptly instead of at its next click.
+function startHeartbeat() {
+  const ping = () => { if (!closing && document.visibilityState === "visible") get("/api/state").catch(fail); };
+  heartbeat = setInterval(ping, 20000);
+  document.addEventListener("visibilitychange", ping);
 }
 
 // --- choosing a folder ------------------------------------------------------------------------------------------------------
@@ -1037,7 +1088,7 @@ function wire() {
   $("fit-btn").onclick = fit;
   $("unfit-btn").onclick = clearFit;
   $("split-btn").onclick = toggleSplit;
-  $("theme-btn").onclick = () => openThemeMenu($("theme-btn"));
+  $("theme-btn").onclick = toggleTheme;
   for (const t of document.querySelectorAll(".tab")) t.onclick = () => setPane(t.dataset.pane);
   for (const b of document.querySelectorAll(".preset")) {
     b.onclick = () => {
@@ -1060,7 +1111,12 @@ function wire() {
 }
 
 async function boot() {
-  setAuthLostHandler(() => showOverlay("Signed out", "This session has ended. Start ctxdump again and open the new link."));
+  setAuthLostHandler(() => {
+    if (closing) return;
+    clearInterval(heartbeat);
+    window.close();
+    showOverlay("This tab was closed", "Its session has ended. To keep working, use Duplicate tab or New blank tab in Settings from another ctxdump tab, or start ctxdump again.");
+  });
   try {
     await signIn();
   } catch (e) {
@@ -1075,6 +1131,7 @@ async function boot() {
   }
   wire();
   applyTheme(S.prefs.theme);
+  startHeartbeat();
   renderTop();
   if (S.state.open) {
     await loadProject();

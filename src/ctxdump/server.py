@@ -199,6 +199,8 @@ ROUTES: dict[tuple[str, str], Callable] = {
     ("POST", "cancel"): lambda a, w, x, c: w.cancel(_str(x, "id")),
     ("POST", "pick_folder"): _pick,
     ("POST", "new_link"): _new_link,
+    ("POST", "close_tab"): lambda a, w, x, c: a.close_tab(w),
+    ("POST", "close_others"): lambda a, w, x, c: a.close_others(w),
     ("POST", "quit"): lambda a, w, x, c: a.request_quit(),
 }
 
@@ -329,6 +331,27 @@ class GuiServer:
             if found is not None:
                 self.last_activity = time.monotonic()
             return found
+
+    def _drop_where(self, predicate) -> int:
+        """End every session whose workspace matches, and stop what it was doing."""
+        with self._lock:
+            tokens = [t for t, ws in self._sessions.items() if predicate(ws)]
+            gone = [self._sessions.pop(t) for t in tokens]
+        for ws in gone:
+            ws.close()
+        return len(gone)
+
+    def close_tab(self, workspace: Api) -> dict:
+        """End one tab's session. When it was the last one, ctxdump has nothing left to serve and stops."""
+        closed = self._drop_where(lambda ws: ws is workspace)
+        with self._lock:
+            stopping = not self._sessions
+        if stopping:
+            self.request_quit()
+        return {"closed": closed, "stopping": stopping}
+
+    def close_others(self, workspace: Api) -> dict:
+        return {"closed": self._drop_where(lambda ws: ws is not workspace)}
 
     def note_failure(self) -> None:
         with self._lock:

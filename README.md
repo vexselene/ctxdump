@@ -130,8 +130,9 @@ ctxdump starts a small server on your own computer and opens your default browse
 - **Save as file** opens a card where you choose the folder and the file name. It never overwrites without asking.
 
 **Other things**
-- **Theme**: follow your system, light, or dark. It is remembered.
+- **Theme**: the **☾ Dark** button switches between light and dark and is remembered. Settings has a checkbox to follow your system setting instead.
 - **Settings**: default level, how many lines *Light* keeps, whether to include docs and other file types.
+- **Quitting**: Settings → **Quit ▾** closes this tab, the other tabs, or all of them (which stops ctxdump). Closing the last tab stops ctxdump too.
 - **Tabs are independent.** Settings has **Duplicate tab** (a copy of this project that you can change separately) and **New blank tab**. Each tab has its own project, choices and budget.
 - On a narrow screen (a phone, or a small window) the page shows one pane at a time with Files and Preview tabs.
 

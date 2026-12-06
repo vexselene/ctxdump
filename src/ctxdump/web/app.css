@@ -298,3 +298,5 @@ textarea.copybox { width: 100%; height: 240px; background: var(--bg); border: 1p
 .save-file { padding: 5px 12px; font: 12px var(--mono); color: var(--text-soft); display: flex; justify-content: space-between; gap: 12px; }
 .save-file + .save-file { border-top: 1px solid var(--border-light); }
 .hint { color: var(--text-muted); font-size: 12px; margin: 8px 0 0; }
+.quit-list { border: 1px solid var(--border-light); border-radius: 8px; padding: 4px; margin-top: 2px; }
+#theme-btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); }

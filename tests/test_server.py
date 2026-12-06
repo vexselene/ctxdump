@@ -519,3 +519,34 @@ def test_dropping_the_oldest_session_stops_its_work(srv):
     for _ in range(srvmod.MAX_SESSIONS):
         login(srv)
     assert call(srv, "GET", "/api/state", token=first)[0] == 401
+
+# --- closing tabs --------------------------------------------------------------------------------------------
+
+def test_closing_a_tab_ends_only_that_session(srv):
+    one, two = login(srv), tab_login(srv)
+    assert call(srv, "POST", "/api/close_tab", body={}, token=two)[2] == {"closed": 1, "stopping": False}
+    assert call(srv, "GET", "/api/state", token=two)[0] == 401
+    assert call(srv, "GET", "/api/state", token=one)[0] == 200
+
+
+def test_closing_the_last_tab_stops_the_server(srv):
+    token = login(srv)
+    assert call(srv, "POST", "/api/close_tab", body={}, token=token)[2]["stopping"] is True
+    assert srv._stopped.wait(5)
+
+
+def test_closing_other_tabs_keeps_this_one(srv):
+    one, two, three = login(srv), tab_login(srv), tab_login(srv)
+    assert call(srv, "POST", "/api/close_others", body={}, token=two)[2] == {"closed": 2}
+    assert call(srv, "GET", "/api/state", token=two)[0] == 200
+    assert call(srv, "GET", "/api/state", token=one)[0] == 401
+    assert call(srv, "GET", "/api/state", token=three)[0] == 401
+    assert call(srv, "POST", "/api/close_others", body={}, token=two)[2] == {"closed": 0}
+
+
+def test_closing_a_tab_stops_its_background_work(srv, project):
+    one, two = login(srv), tab_login(srv)
+    wait_job(srv, two, call(srv, "POST", "/api/open", body={"path": str(project)}, token=two)[2]["job"])
+    workspace = srv.workspace_for(two)
+    call(srv, "POST", "/api/close_tab", body={}, token=two)
+    assert workspace.jobs._jobs and all(j.status != "running" for j in workspace.jobs._jobs.values())
