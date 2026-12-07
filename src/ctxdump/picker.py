@@ -113,6 +113,12 @@ def run_dialog(initial: str = "") -> int:
     path = filedialog.askdirectory(parent=root, initialdir=start, title=TITLE, mustexist=True)
     root.destroy()
     if path:
-        sys.stdout.buffer.write(path.encode("utf-8"))
-        sys.stdout.buffer.flush()
+        data = path.encode("utf-8")
+        try:
+            os.write(1, data)
+        except OSError:
+            buffer = getattr(sys.stdout, "buffer", None)
+            if buffer is not None:
+                buffer.write(data)
+                buffer.flush()
     return 0

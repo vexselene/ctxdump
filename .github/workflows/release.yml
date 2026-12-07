@@ -1,0 +1,58 @@
+name: release-build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            run: powershell -ExecutionPolicy Bypass -File packaging/build_windows.ps1
+            artifacts: |
+              dist/ctxdump-*-windows.zip
+              dist/ctxdump-setup-*.exe
+          - os: ubuntu-22.04
+            run: bash packaging/build_linux.sh
+            artifacts: |
+              dist/ctxdump-*-linux-*.AppImage
+              dist/ctxdump-*-linux-*.tar.gz
+          - os: macos-14
+            run: bash packaging/build_macos.sh
+            artifacts: |
+              dist/ctxdump-*-macos-*.dmg
+              dist/ctxdump-*-macos-*.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y python3-tk zenity
+      - name: Inno Setup
+        if: runner.os == 'Windows'
+        run: choco install innosetup -y --no-progress
+      - name: Tests
+        run: |
+          python -m pip install -e ".[dev]"
+          python -m pytest -q
+      - name: Build
+        run: ${{ matrix.run }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ctxdump-${{ runner.os }}
+          path: ${{ matrix.artifacts }}
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.artifacts }}

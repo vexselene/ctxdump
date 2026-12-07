@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0
+
+- The desktop app runs without a terminal window. Startup failures show a small error box.
+- Optional log file (Settings → Write a log file), off by default.
+- Background tabs keep the app alive; it stops 15 minutes after the last tab closes.
+- Linux (AppImage, tar.gz) and macOS (dmg, zip) apps, with a generated icon on all platforms.
+- Fix: git detection failed silently in the windowed Windows app.
+
 ## 1.1.0
 
 - The theme is a toggle button instead of a dropdown; "Match my system theme" moved to Settings.

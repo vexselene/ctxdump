@@ -37,6 +37,7 @@ def _git_files(root: Path) -> list[str] | None:
         res = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
             capture_output=True,
+            stdin=subprocess.DEVNULL,
             check=True,
             **kwargs,
         )

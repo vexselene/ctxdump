@@ -20,6 +20,8 @@ from .scan import FileInfo, scan
 from .selection import Selection
 from .split import part_name, split_bundle
 from .tokens import estimate_tokens
+from . import logs
+from .paths import default_state_dir as _default_state_dir
 
 BADGES = {0: "full", 1: "light", 2: "signatures", 3: "api only", 4: "tree only"}
 MAX_PREVIEW_CHARS = 200_000
@@ -44,15 +46,6 @@ def _level(value) -> int:
     except (TypeError, ValueError):
         raise ApiError("level must be a number from 0 to 4") from None
 
-
-def _default_state_dir() -> Path:
-    if sys.platform == "win32":
-        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
-    elif sys.platform == "darwin":
-        base = str(Path.home() / "Library" / "Application Support")
-    else:
-        base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "ctxdump"
 
 THEMES = ("system", "light", "dark")
 WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
@@ -255,7 +248,10 @@ class Api:
         if not (isinstance(save_dir, str) and os.path.isdir(save_dir)):
             downloads = Path.home() / "Downloads"
             save_dir = str(downloads if downloads.is_dir() else Path.home())
-        return {"theme": theme, "save_dir": save_dir}
+        return {
+            "theme": theme, "save_dir": save_dir,
+            "log": raw.get("log") is True, "log_path": str(self.state_dir / "ctxdump.log"),
+        }
 
     def set_prefs(self, **changes) -> dict:
         raw = self._read_prefs()
@@ -268,6 +264,10 @@ class Api:
                 if not isinstance(value, str):
                     raise ApiError("bad folder")
                 raw["save_dir"] = value
+            elif key == "log":
+                if not isinstance(value, bool):
+                    raise ApiError("log must be true or false")
+                raw["log"] = value
             else:
                 raise ApiError(f"unknown preference: {key}")
         with self._lock:
@@ -276,6 +276,11 @@ class Api:
                 (self.state_dir / "prefs.json").write_text(json.dumps(raw), encoding="utf-8")
             except OSError:
                 pass  # preferences are a convenience, never an error
+        if "log" in changes:
+            if raw.get("log"):
+                logs.enable(self.state_dir / "ctxdump.log")
+            else:
+                logs.disable()
         return self.prefs()
     
     # --- opening a project ----------------------------------------------------------------

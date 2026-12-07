@@ -12,6 +12,7 @@ python -m venv .build-venv; Check "creating the build environment"
 $py = Join-Path $root ".build-venv\Scripts\python.exe"
 & $py -m pip install --upgrade pip; Check "upgrading pip"
 & $py -m pip install . pyinstaller; Check "installing ctxdump and PyInstaller"
+& $py packaging\make_icon.py; Check "making the icons"
 
 $version = (& $py -c "import ctxdump; print(ctxdump.__version__)").Trim()
 & $py -m PyInstaller packaging\ctxdump.spec --noconfirm --clean --distpath dist --workpath build\pyinstaller
@@ -20,7 +21,7 @@ Check "PyInstaller"
 # Ship the license texts with the app.
 Copy-Item LICENSE, THIRD_PARTY_NOTICES.md dist\ctxdump\
 & $py -m pip install pip-licenses; Check "installing pip-licenses"
-$deps = (& $py -c "import re; from importlib.metadata import requires; print(' '.join(re.split(r'[<>=!~; ]', r)[0] for r in requires('ctxdump')))").Trim().Split(' ')
+$deps = (& $py -c "import re; from importlib.metadata import requires; print(' '.join(re.split(r'[<>=!~; ]', r)[0] for r in requires('ctxdump') if 'extra' not in r))").Trim().Split(' ')
 & $py -m piplicenses --from=mixed --with-license-file --no-license-path --format=plain-vertical --packages @deps --output-file dist\ctxdump\THIRD_PARTY_LICENSES.txt
 Check "collecting dependency licenses"
 

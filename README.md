@@ -47,16 +47,23 @@ ctxdump . --level 2 -o bundle.md      # or write a bundle straight from the term
 
 ## Install
 
-### Windows app (recommended for most people)
+### Desktop app (recommended for most people)
 
-Two downloads are published with each release:
+Downloads are published with each release. The app has no window of its own: starting it opens ctxdump in your browser and it runs quietly in the background. Stop it with **Settings → Quit** in the page. It also stops by itself 15 minutes after the last tab is closed.
 
+**Windows**
 - `ctxdump-<version>-windows.zip`: unzip anywhere and run `ctxdump.exe`.
 - `ctxdump-setup-<version>.exe`: a normal installer. It installs for your user (no administrator prompt), adds a Start Menu entry, and can add **Open with ctxdump** to the right-click menu of every folder.
+- The app is not code-signed, so Windows SmartScreen may say "Windows protected your PC" the first time. Choose **More info**, then **Run anyway**. You can also drag a folder onto `ctxdump.exe` to open it directly.
+- Started from a terminal, it prints normally and works as the command-line tool, though the prompt may come back before it has finished. For scripts, use the Python install.
 
-The app is not code-signed, so Windows SmartScreen may say "Windows protected your PC" the first time. Choose **More info**, then **Run anyway**.
+**macOS**
+- `ctxdump-<version>-macos-arm64.dmg` for Apple Silicon, or `-x86_64.dmg` for Intel Macs. Open it and drag ctxdump to Applications.
+- The app is not signed or notarized by Apple, so macOS refuses it at first. Right-click it and choose **Open**, then **Open** again. On macOS 15 and later, try to open it, then go to **System Settings → Privacy & Security** and choose **Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/ctxdump.app` once.
 
-You can also drag a folder onto `ctxdump.exe` to open it directly.
+**Linux**
+- `ctxdump-<version>-linux-x86_64.AppImage`: make it executable (`chmod +x`) and run it. Some distributions need `libfuse2` for AppImages; if yours does not have it, run it with `--appimage-extract-and-run`, or use the `.tar.gz` and start `ctxdump/ctxdump`.
+- The native folder dialog uses `zenity` or `kdialog` when present, or Tk. Without one, the in-page folder browser is used.
 
 ### From source (Windows, macOS, Linux)
 
@@ -135,6 +142,7 @@ ctxdump starts a small server on your own computer and opens your default browse
 - **Quitting**: Settings → **Quit ▾** closes this tab, the other tabs, or all of them (which stops ctxdump). Closing the last tab stops ctxdump too.
 - **Tabs are independent.** Settings has **Duplicate tab** (a copy of this project that you can change separately) and **New blank tab**. Each tab has its own project, choices and budget.
 - On a narrow screen (a phone, or a small window) the page shows one pane at a time with Files and Preview tabs.
+- **Log file**: Settings → **Write a log file** is off by default. When on, errors and messages go to `ctxdump.log` in ctxdump's preferences folder (see Privacy), with timestamps, and the file is rotated at 1 MB. Useful when the app runs without a window and something misbehaves.
 
 ### Using it from another device
 
@@ -301,6 +309,8 @@ Preferences (theme, recent folders, last save folder) are stored in `%APPDATA%\c
 **It's slow on a huge repository.** The first measurement renders every file; later changes only re-render what changed. Use `--rule` or untick folders you don't need, and check `--stats` to see where the tokens are.
 
 **Windows says "Windows protected your PC".** See [Install](#windows-app-recommended-for-most-people).
+
+**The app does not open anything, or just stops.** The desktop app has no window, so an error would be invisible; if startup fails it shows a small error box. For more detail, start ctxdump from a terminal (`ctxdump.exe`, or the Python command), or turn on **Write a log file** in Settings once it runs.
 
 ## Development
 

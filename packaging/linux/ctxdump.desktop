@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ctxdump
+Comment=Bundle a project for an LLM
+Exec=ctxdump %f
+Icon=ctxdump
+Terminal=false
+Categories=Development;Utility;
+MimeType=inode/directory;

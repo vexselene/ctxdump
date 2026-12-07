@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from . import __version__
 from . import picker as picker_mod
 from .api import Api, ApiError
+from . import logs
 
 MAX_BODY = 64 * 1024
 MAX_SESSIONS = 8
@@ -566,6 +567,7 @@ def run_gui(
     idle_timeout_min: float = 30.0,
 ) -> int:
     """Start the server, print the sign-in link, and block until it stops."""
+    logs.init()
     try:
         api = Api(allow_root=allow_root)
         srv = GuiServer(api, host=host, port=port, idle_timeout=idle_timeout_min * 60)
@@ -591,8 +593,10 @@ def run_gui(
     if srv.lan:
         print("Warning: this link is reachable from other devices on your network, over plain HTTP.",
               file=sys.stderr)
-    print("Close this window to stop ctxdump." if getattr(sys, "frozen", False) else "Press Ctrl+C to stop.",
-          file=sys.stderr)
+    if getattr(sys, "frozen", False) and not logs.had_terminal():
+        print("Use Settings > Quit to stop ctxdump.", file=sys.stderr)
+    else:
+        print("Press Ctrl+C to stop.", file=sys.stderr)
     if open_browser:
         webbrowser.open(url)
     try:

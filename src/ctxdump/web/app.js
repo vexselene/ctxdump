@@ -900,12 +900,32 @@ function openSettings() {
       quitBtn.textContent = quitList.hidden ? "Quit ▾" : "Quit ▴";
     },
   }, "Quit ▾");
+  const logHint = h("div", { class: "hint" });
+  const showLogHint = () => {
+    logHint.textContent = S.prefs.log ? `Writing to ${S.prefs.log_path}` : "Off. Nothing is written to disk.";
+  };
+  const log = h("input", {
+    type: "checkbox",
+    onchange: async () => {
+      try {
+        S.prefs = await post("/api/prefs", { log: log.checked });
+      } catch (e) {
+        log.checked = !log.checked;
+        fail(e);
+      }
+      showLogHint();
+    },
+  });
+  log.checked = !!S.prefs.log;
+  showLogHint();
   const content = [
     h("div", { class: "field" }, h("span", {}, "Default detail"), level),
     h("div", { class: "field" }, h("span", {}, "Light keeps bodies up to (lines)"), lines),
     h("label", { class: "field" }, h("span", {}, "Include docs in full"), docs),
     h("label", { class: "field" }, h("span", {}, "Include other file types"), other),
     h("label", { class: "field" }, h("span", {}, "Match my system theme"), follow),
+    h("label", { class: "field" }, h("span", { title: "Records errors and what ctxdump is doing, for troubleshooting" }, "Write a log file"), log),
+    logHint,
     h("div", { class: "menu-sep" }),
     h("div", { class: "field" },
       h("button", { class: "btn btn-secondary small", type: "button", title: "Open this project in a new tab that you can change independently", onclick: () => newWindow(true) }, "Duplicate tab"),
@@ -958,12 +978,13 @@ async function closeAllTabs() {
   showOverlay("ctxdump has stopped", "Every tab has stopped. You can close them. Run ctxdump again to come back.");
 }
 
-// A visible tab checks in now and then, so one that was closed from another tab (or whose server stopped)
-// finds out promptly instead of at its next click.
+// Tabs check in now and then, even in the background (browsers slow them to about once a minute). The app
+// stays up while any tab is open, stops soon after the last one closes, and a tab that was closed from
+// elsewhere finds out without needing a click.
 function startHeartbeat() {
-  const ping = () => { if (!closing && document.visibilityState === "visible") get("/api/state").catch(fail); };
+  const ping = () => { if (!closing) get("/api/state").catch(fail); };
   heartbeat = setInterval(ping, 20000);
-  document.addEventListener("visibilitychange", ping);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") ping(); });
 }
 
 // --- choosing a folder ------------------------------------------------------------------------------------------------------
