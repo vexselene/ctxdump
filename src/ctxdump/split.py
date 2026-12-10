@@ -4,7 +4,7 @@ import os
 from dataclasses import dataclass
 
 from .core import Entry
-from .render import _tag, _tree_lines, entry_lines, file_lines, render, report_section
+from .render import _tag, _tree_lines, entry_lines, file_lines, legend_lines, level_name, render, report_section
 from .tokens import estimate_tokens
 
 RESERVE = 70  # tokens kept free in every part for its heading, "## Files" and the continuation note
@@ -67,21 +67,25 @@ def _file_units(e: Entry, capacity: int) -> list[_Unit]:
         return [_Unit("file", block, e.path)]
     # A file bigger than a whole part: cut it at line boundaries and label each piece.
     tag = _tag(e)
-    wrapper = len("\n".join(file_lines(e.path, e.level, tag, "", "99 of 99"))) + 12
+    name = level_name(e)
+    wrapper = len("\n".join(file_lines(e.path, f"{name} · ~99,999 tokens", tag, "", "99 of 99"))) + 12
     pieces = _chunk_lines(e.text.rstrip("\n").split("\n"), capacity, wrapper)
     m = len(pieces)
-    return [
-        _Unit("file", "\n".join(file_lines(e.path, e.level, tag, "\n".join(p), f"{k} of {m}")) + "\n", e.path)
-        for k, p in enumerate(pieces, 1)
-    ]
+    units = []
+    for k, piece in enumerate(pieces, 1):
+        text = "\n".join(piece)
+        caption = f"{name} · ~{estimate_tokens(text):,} tokens"
+        units.append(_Unit("file", "\n".join(file_lines(e.path, caption, tag, text, f"{k} of {m}")) + "\n", e.path))
+    return units
 
-
-def _assemble(name: str, version: str, index: int, count: int, units: list[_Unit]) -> str:
+def _assemble(name: str, version: str, index: int, count: int, units: list[_Unit], legend: list[str]) -> str:
     files = {u.path for u in units if u.kind == "file"}
     head = [f"# {name} · part {index} of {count}", "",
             f"> ctxdump {version} · part {index} of {count} · {len(files)} file{'' if len(files) == 1 else 's'} with content in this part"]
     if index == 1:
         head += [">", f"> This bundle is split into {count} parts. Parts 2 to {count} continue the file list."]
+        if legend:
+            head += [">", *legend]
     out = ["\n".join(head) + "\n\n"]
     files_heading = False
     for u in units:
@@ -126,8 +130,9 @@ def split_bundle(
     n = len(groups)
     if n == 1:
         return [Part(1, 1, whole, estimate_tokens(whole), len(with_text))]
+    legend = legend_lines(entries)
     parts = []
     for i, g in enumerate(groups, 1):
-        text = _assemble(name, version, i, n, g)
+        text = _assemble(name, version, i, n, g, legend)
         parts.append(Part(i, n, text, estimate_tokens(text), len({u.path for u in g if u.kind == "file"})))
     return parts

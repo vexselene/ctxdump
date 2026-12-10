@@ -9,11 +9,19 @@ from .core import Entry
 if TYPE_CHECKING:
     from .budget import BudgetInfo
 
+LEVEL_NAMES = {0: "full", 1: "light", 2: "signatures", 3: "api only", 4: "tree only"}
 _REASONS = {"docs": "likely docs", "other": "unsupported file type"}
 
 
 def _plural(n: int, word: str) -> str:
     return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def level_name(e: Entry) -> str:
+    """How a file is shown, in words. Files without a parser (and code that fell back) are shown in full."""
+    if e.lang is None or "shown in full" in e.note:
+        return "full"
+    return LEVEL_NAMES.get(e.level, f"level {e.level}")
 
 
 def _label(e: Entry) -> str:
@@ -22,7 +30,7 @@ def _label(e: Entry) -> str:
             reason = e.note or _REASONS.get(e.kind, "")
             return f"[{_plural(e.lines, 'line')}, content omitted: {reason}]"
         return "[tree only]" + (f" ({e.note})" if e.note else "")
-    label = f"[L{e.level} · ~{e.tokens} tok]"
+    label = f"[{level_name(e)} · ~{e.tokens} tok]"
     return label + (f" ({e.note})" if e.note else "")
 
 
@@ -58,9 +66,16 @@ def _fence(text: str) -> str:
     return f
 
 
+def _nice(name: str) -> str:
+    """'L2' -> 'signatures'."""
+    if name.startswith("L") and name[1:].isdigit():
+        return LEVEL_NAMES.get(int(name[1:]), name)
+    return name
+
+
 def _move(e: Entry) -> str:
-    to = "tree only" if e.text is None else f"L{e.level}"
-    return f"{e.lowered_from} → {to}"
+    to = "tree only" if e.text is None else LEVEL_NAMES.get(e.level, f"level {e.level}")
+    return f"{_nice(e.lowered_from)} → {to}"
 
 
 def _budget_lines(entries: list[Entry], budget: BudgetInfo) -> list[str]:
@@ -80,15 +95,35 @@ def _tag(e: Entry) -> str:
     return e.lang or os.path.splitext(e.path)[1].lstrip(".")
 
 
-def file_lines(path: str, level: int, tag: str, text: str, piece: str | None = None) -> list[str]:
-    """One file's block in the bundle. `piece` marks a slice of a file that was split across parts."""
+def _caption(e: Entry) -> str:
+    parts = [level_name(e), f"~{e.tokens:,} tokens"]
+    if e.omitted_lines:
+        parts.append(f"{_plural(e.omitted_lines, 'line')} omitted")
+    if e.note:
+        parts.append(e.note)
+    return " · ".join(parts)
+
+
+def file_lines(path: str, caption: str, tag: str, text: str, piece: str | None = None) -> list[str]:
+    """One file as a heading, a one-line caption and a single fenced block.
+
+    No HTML anywhere: a line that is just a tag would start an HTML block in Markdown and swallow the
+    fence after it. `piece` labels a slice of a file that was split across parts."""
     fence = _fence(text)
-    attrs = f'path="{path}" level="{level}"' + (f' piece="{piece}"' if piece else "")
-    return [f"<file {attrs}>", f"{fence}{tag}", text.rstrip("\n"), fence, "</file>", ""]
+    title = f"### `{path}`" + (f" (piece {piece})" if piece else "")
+    return [title, "", f"*{caption}*", "", f"{fence}{tag}", text.rstrip("\n"), fence, ""]
 
 
 def entry_lines(e: Entry) -> list[str]:
-    return file_lines(e.path, e.level, _tag(e), e.text)
+    return file_lines(e.path, _caption(e), _tag(e), e.text)
+
+
+def legend_lines(entries: list[Entry]) -> list[str]:
+    """One line explaining the markers, only when something was actually left out."""
+    if not any(e.omitted_lines for e in entries):
+        return []
+    return ["> A marker such as `...  # 24 lines` or `{ /* ... 24 lines */ }` stands for a function body "
+            "that was left out to save space."]
 
 
 def tree_section(entries: list[Entry]) -> list[str]:
@@ -120,16 +155,15 @@ def render(name: str, entries: list[Entry], version: str, budget: BudgetInfo | N
     with_text = [e for e in entries if e.text is not None]
     total = sum(e.tokens for e in with_text)
 
-    out = [
+    head = [
         f"# {name}",
         "",
-        f"> ctxdump {version} · {len(entries)} files listed · "
-        f"{len(with_text)} with content · ~{total} tokens",
-        "",
-        *tree_section(entries),
-        "## Files",
-        "",
+        f"> Bundled by ctxdump {version} · {len(with_text)} of {len(entries)} files with content · ~{total:,} tokens",
     ]
+    legend = legend_lines(entries)
+    if legend:
+        head += [">", *legend]
+    out = [*head, "", *tree_section(entries), "## Files", ""]
     for e in with_text:
         out += entry_lines(e)
     out += report_section(entries, budget)

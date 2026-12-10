@@ -21,7 +21,12 @@ def project(files: int = 12, lines: int = 20) -> list[Entry]:
 
 
 def file_blocks(text: str) -> list[str]:
-    return re.findall(r'<file path="([^"]+)"[^>]*>', text)
+    """Paths of the files whose content is in this text, in order."""
+    return re.findall(r"^### `([^`]+)`", text, re.M)
+
+
+def fences(text: str) -> int:
+    return len(re.findall(r"^`{3,}", text, re.M))
 
 
 def test_everything_in_one_part_is_the_ordinary_bundle():
@@ -44,7 +49,7 @@ def test_every_part_fits_and_nothing_is_lost_or_repeated(limit):
     seen = [path for p in parts for path in file_blocks(p.text)]
     assert seen == [e.path for e in es]                         # every file once, in order
     for p in parts:                                              # no block is cut in half
-        assert p.text.count("<file ") == p.text.count("</file>")
+        assert fences(p.text) % 2 == 0
         assert p.text.startswith(f"# p · part {p.index} of {len(parts)}")
 
 
@@ -60,13 +65,13 @@ def test_a_file_bigger_than_a_part_is_cut_into_labelled_pieces():
     big = entry("big.py", 400, width=60)
     es = [entry("a.py", 3), big, entry("z.py", 3)]
     parts = split_bundle("p", es, __version__, 1200)
-    pieces = [m for p in parts for m in re.findall(r'<file path="big\.py"[^>]*piece="(\d+) of (\d+)"', p.text)]
+    pieces = [m for p in parts for m in re.findall(r"^### `big\.py` \(piece (\d+) of (\d+)\)", p.text, re.M)]
     assert len(pieces) > 1 and all(total == str(len(pieces)) for _, total in pieces)
     assert [int(k) for k, _ in pieces] == list(range(1, len(pieces) + 1))
     # the pieces put back together are the original file
     body = []
     for p in parts:
-        for m in re.finditer(r'<file path="big\.py"[^>]*>\n```python\n(.*?)\n```\n</file>', p.text, re.S):
+        for m in re.finditer(r"### `big\.py`[^\n]*\n\n\*[^\n]*\*\n\n```python\n(.*?)\n```\n", p.text, re.S):
             body.append(m.group(1))
     assert "\n".join(body) == big.text.rstrip("\n")
     assert all(p.tokens <= 1200 for p in parts)
@@ -89,7 +94,7 @@ def test_absurdly_small_limits_still_finish():
 def test_files_without_content_cost_nothing():
     es = project(files=4) + [Entry("docs/README.md", 1, None, kind="docs", lines=40)]
     parts = split_bundle("p", es, __version__, 800)
-    assert "README.md" in parts[0].text and not any('path="docs/README.md"' in p.text for p in parts)
+    assert "README.md" in parts[0].text and not any("### `docs/README.md`" in p.text for p in parts)
 
 
 def test_part_names():

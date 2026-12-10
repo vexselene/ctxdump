@@ -233,21 +233,25 @@ All token counts are **estimates** (about one token per four characters), not th
 ```text
 # myproject
 
-> ctxdump 1.0.0 · 31 files listed · 24 with content · ~11578 tokens
+> Bundled by ctxdump 1.3.0 · 24 of 31 files with content · ~11,578 tokens
+>
+> A marker such as `...  # 24 lines` or `{ /* ... 24 lines */ }` stands for a function body that was left out to save space.
 
 ## Directory tree
 
-src/
-  engine.py  [L1 · ~240 tok]
-tests/
-  test_core.py  [L4 · tree only]
-README.md  [88 lines, content omitted: likely docs]
+    src/
+      engine.py  [light · ~240 tok]
+    tests/
+      test_core.py  [tree only]
+    README.md  [88 lines, content omitted: likely docs]
 
 ## Files
 
-<file path="src/engine.py" level="1">
-...
-</file>
+### `src/engine.py`
+
+*light · ~240 tokens · 12 lines omitted*
+
+    (the file, in one fenced code block)
 
 ## Report
 
@@ -256,7 +260,7 @@ README.md  [88 lines, content omitted: likely docs]
 - No warnings.
 ```
 
-The report is how ctxdump keeps its promise not to drop things silently: omitted lines, files listed without content and why, parse warnings, and every file a budget lowered.
+Every file is a heading followed by one fenced code block, so any viewer that renders Markdown puts a copy button on each file, and the same text reads well in a plain editor.
 
 ## Which files are included
 

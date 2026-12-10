@@ -262,7 +262,7 @@ def test_bundle_text_and_transient_budget(api, project):
     assert d["status"] == "done"
     res = d["result"]
     text = res["parts"][0]["text"]
-    assert "## Directory tree" in text and 'path="src/a.py"' in text
+    assert "## Directory tree" in text and "### `src/a.py`" in text
     assert res["tokens"] == estimate_tokens(text) and res["budget"] is None and not res["split"]
     small = finish(api, api.bundle(budget=res["tokens"] // 2))["result"]
     assert small["budget"]["met"] and small["tokens"] < res["tokens"]

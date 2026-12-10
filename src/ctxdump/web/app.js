@@ -22,8 +22,8 @@ const S = {
 };
 const MAX_STYLED_LINES = 4000;
 const MAX_OUTPUT_CHARS = 1500000;
-const TAG_LINE = /^<\/?file\b/;
-const HEAD_LINE = /^#{1,2} /;
+const HEAD_LINE = /^#{1,3} /;
+const CAPTION_LINE = /^\*[^*].*\*$/;
 
 const baseName = (p) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 const parentOf = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
@@ -444,11 +444,23 @@ function fillText(body, text, { structure = false, keepScroll = false, before = 
   if (lines.length > MAX_STYLED_LINES) {
     frag.append(h("span", { class: "line" }, lines.join("\n")));
   } else {
+    let fence = 0; // length of the code fence we are inside, or 0
     for (const line of lines) {
       const m = MARKER.exec(line);
       let cls = "line";
-      if (structure && TAG_LINE.test(line)) cls += " tag";
-      else if (structure && HEAD_LINE.test(line)) cls += " head";
+      if (structure) {
+        const f = /^(`{3,})/.exec(line);
+        if (fence) {
+          if (f && f[1].length >= fence && line.trim() === f[1]) { fence = 0; cls += " tag"; }
+        } else if (f) {
+          fence = f[1].length;
+          cls += " tag";
+        } else if (HEAD_LINE.test(line)) {
+          cls += " head";
+        } else if (CAPTION_LINE.test(line)) {
+          cls += " tag";
+        }
+      }
       frag.append(m
         ? h("span", { class: cls + " omitted" }, line.slice(0, m.index), h("span", { class: "marker" }, m[0]), line.slice(m.index + m[0].length))
         : h("span", { class: cls }, line));

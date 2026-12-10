@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0
+
+- The bundle is easier to read and copy: each file is a heading, a one-line caption and a single fenced code block. The old `<file …>` tags, which Markdown viewers mistook for HTML and which broke the code blocks, are gone. This changes the output format.
+- Levels are named (`light`, `signatures`, …) in the tree, captions and the budget report instead of `L1`, `L2`.
+- A short legend explains the omission markers when any are present.
+- The Output view in the browser interface understands the new layout.
+
+## 1.2.2
+
+- Build: add installer for linux and mac machines
+
 ## 1.2.1
 
 - Fix: printing the bundle to the terminal (`-o -`) failed in the desktop app builds.
