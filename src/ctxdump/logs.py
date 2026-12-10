@@ -52,9 +52,25 @@ class _Tee(io.TextIOBase):
         if self._real is not None:
             try:
                 self._real.write(text)
+            except UnicodeEncodeError:
+                # A console that cannot show some character: substitute it rather than lose the write.
+                encoding = getattr(self._real, "encoding", None) or "ascii"
+                try:
+                    self._real.write(text.encode(encoding, "replace").decode(encoding))
+                except Exception:  # noqa: BLE001
+                    pass
             except Exception:  # noqa: BLE001
                 pass
         return len(text)
+
+    def reconfigure(self, **kwargs) -> None:
+        """Real console streams can switch encoding (`-o -` asks for UTF-8); pass the request on when possible."""
+        change = getattr(self._real, "reconfigure", None)
+        if change is not None:
+            try:
+                change(**kwargs)
+            except Exception:  # noqa: BLE001
+                pass
 
     def flush(self) -> None:
         if self._real is not None:

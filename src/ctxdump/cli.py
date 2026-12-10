@@ -145,7 +145,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
     if args.output == "-":
-        sys.stdout.reconfigure(encoding="utf-8")
+        reconfigure = getattr(sys.stdout, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8")
         sys.stdout.write(text)
         return 0
 

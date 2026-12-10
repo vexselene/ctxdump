@@ -79,3 +79,38 @@ def test_the_setting_is_saved_and_applied(tmp_path):
     assert api.set_prefs(log=False)["log"] is False and not logs.is_enabled()
     with pytest.raises(ApiError):
         api.set_prefs(log="yes")
+
+def test_reconfigure_reaches_the_real_stream_and_is_safe_without_one(monkeypatch):
+    real = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", real)
+    logs.install()
+    sys.stdout.reconfigure(encoding="utf-8")                # what `-o -` does
+    sys.stdout.write("light → signatures · ok")
+    sys.stdout.flush()
+    assert real.buffer.getvalue().decode("utf-8") == "light → signatures · ok"
+    logs.uninstall()
+    monkeypatch.setattr(sys, "stdout", None)
+    logs.install()
+    sys.stdout.reconfigure(encoding="utf-8")                # nothing to reconfigure, and no error
+
+
+def test_a_character_the_console_cannot_show_is_replaced_not_lost(monkeypatch):
+    real = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+    monkeypatch.setattr(sys, "stdout", real)
+    logs.install()
+    print("caf\u00e9 \u2192 done")
+    sys.stdout.flush()
+    assert real.buffer.getvalue().decode("ascii").startswith("caf? ? done")
+
+
+def test_dash_o_dash_works_through_the_stand_in_stream(tmp_path, monkeypatch):
+    from ctxdump.cli import main
+
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / "a.py").write_text("x = 1\n")
+    real = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", real)
+    logs.install()
+    assert main([str(tmp_path / "proj"), "-o", "-"]) == 0
+    sys.stdout.flush()
+    assert "## Directory tree" in real.buffer.getvalue().decode("utf-8")

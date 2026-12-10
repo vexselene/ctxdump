@@ -24,7 +24,12 @@ jobs:
             artifacts: |
               dist/ctxdump-*-linux-*.AppImage
               dist/ctxdump-*-linux-*.tar.gz
-          - os: macos-14
+          - os: macos-latest
+            run: bash packaging/build_macos.sh
+            artifacts: |
+              dist/ctxdump-*-macos-*.dmg
+              dist/ctxdump-*-macos-*.zip
+          - os: macos-15-intel
             run: bash packaging/build_macos.sh
             artifacts: |
               dist/ctxdump-*-macos-*.dmg
@@ -49,7 +54,7 @@ jobs:
         run: ${{ matrix.run }}
       - uses: actions/upload-artifact@v4
         with:
-          name: ctxdump-${{ runner.os }}
+          name: ctxdump-${{ matrix.os }}
           path: ${{ matrix.artifacts }}
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/')

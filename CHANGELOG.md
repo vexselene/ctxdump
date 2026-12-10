@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1
+
+- Fix: printing the bundle to the terminal (`-o -`) failed in the desktop app builds.
+- Fix: a character the console cannot show is now replaced instead of silently dropping the output.
+- Build: the Windows smoke test now reports the real error; macOS builds use currently available runners.
+
 ## 1.2.0
 
 - The desktop app runs without a terminal window. Startup failures show a small error box.
