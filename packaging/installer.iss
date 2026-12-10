@@ -1,6 +1,6 @@
 ; Inno Setup script. Built by packaging\build_windows.ps1 after the PyInstaller step.
 #ifndef AppVersion
-  #define AppVersion "1.2.1"
+  #define AppVersion "1.2.2"
 #endif
 
 [Setup]

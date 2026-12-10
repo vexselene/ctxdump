@@ -39,5 +39,5 @@ DEPS=$("$PY" -c "import re; from importlib.metadata import requires; print(' '.j
 codesign --force --deep --sign - "$APP"
 
 ditto -c -k --keepParent "$APP" "dist/ctxdump-$VERSION-macos-$ARCH.zip"
-hdiutil create -volname "ctxdump $VERSION" -srcfolder "$APP" -ov -format UDZO "dist/ctxdump-$VERSION-macos-$ARCH.dmg"
+bash packaging/macos/make_installers.sh "$VERSION" "$ARCH"
 echo "Built dist/ctxdump-$VERSION-macos-$ARCH.dmg and .zip"

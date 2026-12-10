@@ -23,16 +23,19 @@ jobs:
             run: bash packaging/build_linux.sh
             artifacts: |
               dist/ctxdump-*-linux-*.AppImage
+              dist/ctxdump_*.deb
               dist/ctxdump-*-linux-*.tar.gz
           - os: macos-latest
             run: bash packaging/build_macos.sh
             artifacts: |
               dist/ctxdump-*-macos-*.dmg
+              dist/ctxdump-*-macos-*.pkg
               dist/ctxdump-*-macos-*.zip
           - os: macos-15-intel
             run: bash packaging/build_macos.sh
             artifacts: |
               dist/ctxdump-*-macos-*.dmg
+              dist/ctxdump-*-macos-*.pkg
               dist/ctxdump-*-macos-*.zip
     runs-on: ${{ matrix.os }}
     steps:

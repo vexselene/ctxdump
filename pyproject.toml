@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ctxdump"
-version = "1.2.1"
+version = "1.2.2"
 description = "Serialize a project for LLMs with adjustable detail levels."
 requires-python = ">=3.11"
 dependencies = [

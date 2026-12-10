@@ -57,5 +57,6 @@ if [ ! -x "$TOOL" ]; then
   chmod +x "$TOOL"
 fi
 ARCH="$ARCH" "$TOOL" --appimage-extract-and-run "$APPDIR" "dist/ctxdump-$VERSION-linux-$ARCH.AppImage"
+bash packaging/linux/make_installers.sh "$VERSION" "$ARCH"
 tar -czf "dist/ctxdump-$VERSION-linux-$ARCH.tar.gz" -C dist ctxdump
 echo "Built dist/ctxdump-$VERSION-linux-$ARCH.AppImage and .tar.gz"
